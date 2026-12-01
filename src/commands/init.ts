@@ -29,7 +29,7 @@ import {
 import { printChecks, runDoctor } from "./doctor.js";
 
 /** Parts of ~/.claude a new profile may share by symlink. */
-export const SHAREABLE = ["settings.json", "skills", "plugins", "commands", "hooks", "CLAUDE.md"];
+export const SHAREABLE = ["skills", "plugins", "commands", "hooks", "CLAUDE.md"];
 /** Never shared: Claude Code expects its own session history and memory in every profile. */
 export const NEVER_SHARED = ["projects", "history.jsonl"];
 export const SHORT_ALIASES = ["rr", "ro"];
@@ -169,10 +169,6 @@ async function choose(ctx: Ctx, opts: InitOptions, names: string[], candidates: 
   if (newProfile !== null) {
     const problem = newProfileProblem(ctx, newProfile);
     if (problem !== undefined) throw new UsageError(problem);
-    for (const s of share) {
-      if (NEVER_SHARED.includes(s)) throw new UsageError(`${s} is never shared: each profile needs its own session history and memory`);
-      if (!SHAREABLE.includes(s)) throw new UsageError(`cannot share '${s}'; choose from ${SHAREABLE.join(", ")}`);
-    }
   }
 
   const all = newProfile === null ? included : [...included, newProfile];
@@ -242,10 +238,8 @@ function buildChanges(ctx: Ctx, sel: Selection, shell: Shell | null): Change[] {
     const dir = profileDir(ctx, sel.newProfile);
     changes.push({ kind: "mkdir", path: dir });
     for (const s of sel.share) changes.push({ kind: "symlink", path: join(dir, s), target: join(profileDir(ctx, ME), s) });
-    if (!sel.share.includes("settings.json")) {
-      const { change } = excludesChange(ctx, sel.newProfile);
-      if (change !== null) changes.push(change);
-    }
+    const { change } = excludesChange(ctx, sel.newProfile);
+    if (change !== null) changes.push(change);
   }
 
   if (shell !== null) {
@@ -280,6 +274,13 @@ function checkOptions(opts: InitOptions, shell: Shell | null): void {
     throw new UsageError(`--short-alias must be one of ${SHORT_ALIASES.join(", ")}`);
   }
   if (opts.share !== null && opts.newProfile === null) throw new UsageError("--share applies only with --new NAME");
+  for (const s of opts.share ?? []) {
+    if (NEVER_SHARED.includes(s)) throw new UsageError(`${s} is never shared: each profile needs its own session history and memory`);
+    if (s === "settings.json") {
+      throw new UsageError("settings.json is not shared: it can carry the main account's keys (env, apiKeyHelper) into the new profile. Share the other items and set settings in the new profile");
+    }
+    if (!SHAREABLE.includes(s)) throw new UsageError(`cannot share '${s}'; choose from ${SHAREABLE.join(", ")}`);
+  }
   if (opts.shortAlias !== null && shell === null) throw new UsageError("--short-alias needs zsh, bash or fish as $SHELL");
 }
 
@@ -337,9 +338,6 @@ export async function init(ctx: Ctx, opts: InitOptions): Promise<number> {
     line(ctx, paint(ctx, "bold", "Plan"));
     line(ctx, `  enrolled profiles: ${summary.included.join(", ") || "(none)"}`);
     if (sel.excluded.length > 0) line(ctx, `  excluded, never checked again: ${sel.excluded.join(", ")}`);
-    if (sel.newProfile !== null && sel.share.includes("settings.json")) {
-      line(ctx, `  ${profileDir(ctx, sel.newProfile)}/settings.json is shared with ~/.claude; left unchanged, so ~/.claude instructions still load`);
-    }
     for (const n of sel.dropped) line(ctx, `  ${mark(ctx, "warn")} '${n}' was on your list but ${profileDir(ctx, n)} is gone; it will be removed from the list`);
     if (shell === null) line(ctx, paint(ctx, "dim", `  shell ${ctx.env.SHELL ?? "(unset)"} is not zsh, bash or fish; skipping aliases and completions`));
     line(ctx);

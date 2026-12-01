@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSy
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { init } from "../src/commands/init.js";
+import { UsageError } from "../src/context.js";
 import type { World } from "./helpers.js";
 import { addProfile, calls, ctxFor, makeWorld, run, scripted, snapshotConfig, writeList } from "./helpers.js";
 
@@ -117,12 +118,13 @@ describe("init", () => {
 
   test("--new creates a profile linking only the chosen parts, never projects or history", () => {
     const w = enrolledWorld();
-    const r = run(w, ["init", "--yes", "--new", "work", "--share", "settings.json,skills"]);
+    const r = run(w, ["init", "--yes", "--new", "work", "--share", "CLAUDE.md,skills"]);
     assert.equal(r.code, 1, "doctor fails until the new profile signs in");
     const dir = join(w.home, ".claude-work");
-    assert.equal(readlinkSync(join(dir, "settings.json")), join(w.home, ".claude", "settings.json"));
+    assert.equal(readlinkSync(join(dir, "CLAUDE.md")), join(w.home, ".claude", "CLAUDE.md"));
     assert.ok(lstatSync(join(dir, "skills")).isSymbolicLink());
-    assert.ok(!existsSync(join(dir, "projects")) && !existsSync(join(dir, "CLAUDE.md")));
+    assert.ok(lstatSync(join(dir, "settings.json")).isFile(), "the profile gets a settings.json of its own");
+    assert.ok(!existsSync(join(dir, "projects")) && !existsSync(join(dir, "history.jsonl")));
     assert.match(readFileSync(join(w.home, ".zshrc"), "utf8"), /alias claude-work='[^\n]*CLAUDE_SECURESTORAGE_CONFIG_DIR[^\n]*CLAUDE_CONFIG_DIR="\$HOME\/\.claude-work" claude'/);
     assert.match(r.stdout, /CLAUDE_CONFIG_DIR=.*\.claude-work claude auth login/);
     assert.equal(run(w, ["undo", "--yes"]).code, 0);
@@ -133,6 +135,14 @@ describe("init", () => {
       assert.equal(b.code, 2);
       assert.match(b.stderr, /never shared/);
     }
+    const before = snapshotConfig(w, { files: true });
+    for (const share of ["settings.json", "skills,settings.json"]) {
+      const s = run(w, ["init", "--yes", "--new", "w3", "--share", share]);
+      assert.equal(s.code, 2);
+      assert.match(s.stderr, /settings\.json is not shared: it can carry the main account's keys/);
+      assert.ok(!existsSync(join(w.home, ".claude-w3")));
+    }
+    assert.deepEqual(snapshotConfig(w, { files: true }), before, "a refused --share writes nothing");
     const existing = run(w, ["init", "--yes", "--new", "org"]);
     assert.equal(existing.code, 0, existing.stderr);
     assert.match(existing.stdout, /Use alias claude-org/);
@@ -317,7 +327,7 @@ describe("init at a terminal", () => {
       ["multiselect", ["me", "org"]],
       ["confirm", true],
       ["text", "side"],
-      ["multiselect", ["settings.json"]],
+      ["multiselect", ["skills"]],
       ["multiselect", ["side"]],
       ["confirm", true],
       ["select", null],
@@ -329,6 +339,10 @@ describe("init at a terminal", () => {
     assert.equal(code, 0, ctx.out());
     assert.match(prompt.asked[0] ?? "", /Which profiles/);
     assert.match(prompt.asked.at(-1) ?? "", /Sign in to 'side'/);
+    const share = prompt.questions.find((q) => q.message.startsWith("Share these"));
+    assert.deepEqual(share?.values, ["skills", "CLAUDE.md"], "settings.json is not offered");
+    assert.deepEqual(share?.initial, ["skills", "CLAUDE.md"]);
+    assert.ok(lstatSync(join(w.home, ".claude-side", "settings.json")).isFile());
     assert.ok(existsSync(join(w.home, ".claude-side", "fake-auth.json")), "claude auth login ran under the new profile");
     assert.match(readFileSync(listFile(w), "utf8"), /^side$/m);
   });
@@ -350,6 +364,23 @@ describe("init at a terminal", () => {
     assert.match(prompt.asked[1] ?? "", /Include 'ada' anyway\? Enterprise: may belong to an organization/);
     assert.match(ctx.out(), /enrolled profiles: me, org, local\n/);
     assert.match(ctx.out(), /excluded, never checked again: ada/);
+  });
+
+  test("a refused --share stops before any question or profile scan", async () => {
+    const w = enrolledWorld();
+    const before = snapshotConfig(w, { files: true });
+    for (const share of [["settings.json"], ["skills", "nope"]]) {
+      const prompt = scripted([]);
+      const ctx = ctxFor(w, prompt);
+      await assert.rejects(
+        init(ctx, { yes: false, dryRun: false, profiles: null, newProfile: "demo2", share, aliases: true, completions: true, shortAlias: null }),
+        (e: unknown) => e instanceof UsageError && /settings\.json is not shared|cannot share 'nope'/.test(e.message),
+      );
+      assert.deepEqual(prompt.asked, []);
+      assert.equal(ctx.out(), "", "nothing printed before the refusal");
+    }
+    assert.equal(calls(w).length, 0, "Claude Code was not run");
+    assert.deepEqual(snapshotConfig(w, { files: true }), before);
   });
 
   test("declining the apply question writes nothing", async () => {
