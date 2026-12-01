@@ -1,6 +1,6 @@
 {
   "name": "roamr",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Set up and launch separate Claude Code and Codex profiles.",
   "keywords": [
     "claude",
