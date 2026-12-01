@@ -96,7 +96,7 @@ async function inspectAccount(ctx: Ctx, dir: string): Promise<string | null> {
     }
   }
   async function verify(): Promise<string | null> {
-    const init = await request("initialize", { clientInfo: { name: "roamr", version: "0.2.0" }, capabilities: null });
+    const init = await request("initialize", { clientInfo: { name: "roamr", version: "0.2.1" }, capabilities: null });
     if (typeof init.codexHome !== "string" || realpathSync(init.codexHome) !== realpathSync(dir)) {
       throw new RoamrError(`native Codex did not confirm the isolated home ${dir}`);
     }
