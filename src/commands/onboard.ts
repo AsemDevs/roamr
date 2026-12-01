@@ -318,8 +318,10 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
     row(`Desktop  ${desktop ? "included" + (desktopReason ? " (verify on this Mac)" : "") : desktopAvailable ? "not included (add --with-desktop)" : "not available here"}`);
     if (claude) {
       row(`Main md  ${md ? "loaded for projects under your home folder (--no-md leaves them out)" : "~/.claude CLAUDE.md (or AGENTS.md) and rules/ left out (add --md)"}`);
-      const unrecordedOff = sync && !inherit?.removeSync && syncKeysSet(ctx, name).length === Object.keys(SYNC_OFF).length;
-      row(`Sync     claude.ai skills, plugins and connectors ${unrecordedOff ? "off in settings.json, not set by roamr (--sync turns them on, --no-sync records it)" : sync ? "synced (add --no-sync)" : "off (--sync turns them on)"}`);
+      const unrecorded = sync && !inherit?.removeSync ? syncKeysSet(ctx, name) : [];
+      const state = unrecorded.length === Object.keys(SYNC_OFF).length ? "off in settings.json, not set by roamr"
+        : unrecorded.length > 0 ? `partly off in settings.json (${unrecorded.join(", ")}), not set by roamr` : "";
+      row(`Sync     claude.ai skills, plugins and connectors ${state ? `${state} (--sync turns them on, --no-sync records it)` : sync ? "synced (add --no-sync)" : "off (--sync turns them on)"}`);
     }
     for (const action of actions) row(action);
     for (const change of preview.changes) {

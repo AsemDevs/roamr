@@ -455,12 +455,14 @@ test("rerun without flags leaves sync keys that roamr did not record, and doctor
   assert.match(run(w, ["init", "work", "--sync", "--dry-run"]).stdout, /^Sync     claude\.ai skills, plugins and connectors synced \(add --no-sync\)$/m);
 });
 
-test("doctor names the sync keys when only some are set and not recorded", () => {
+test("the preview and doctor name the sync keys when only some are set and not recorded", () => {
   const w = makeWorld();
   addProfile(w, "me");
   run(w, ["init", "work", "--yes"]);
   writeList(w, ["me", "work"]);
   writeFileSync(settingsPath(w, "work"), JSON.stringify({ claudeMdExcludes: entries(w), syncClaudeAiSkills: false, disableClaudeAiConnectors: true }));
+  assert.match(run(w, ["init", "work", "--dry-run"]).stdout, /^Sync     claude\.ai skills, plugins and connectors partly off in settings\.json \(syncClaudeAiSkills, disableClaudeAiConnectors\), not set by roamr \(--sync turns them on, --no-sync records it\)$/m);
+  assert.match(run(w, ["init", "work", "--sync", "--dry-run"]).stdout, /^Sync     claude\.ai skills, plugins and connectors synced \(add --no-sync\)$/m);
   const info = doctorChecks(w).find(c => c.area === "profile work" && /sync/.test(c.message));
   assert.equal(info?.level, "info");
   assert.match(info?.message ?? "", /claude\.ai sync is partly off in .*settings\.json but not recorded by roamr \(syncClaudeAiSkills, disableClaudeAiConnectors\)$/);
