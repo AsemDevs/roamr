@@ -9,6 +9,7 @@ const POSIX_WORLD = "uses makeWorld: sh fake clients, a ':'-separated PATH, HOME
 const WINDOWS_SKIP = {
   "agent-term.test.js": POSIX_WORLD,
   "bare-commands.test.js": POSIX_WORLD,
+  "claude-instructions.test.js": POSIX_WORLD,
   "carry-boundaries.test.js": `${POSIX_WORLD}; carry is not supported on Windows`,
   "carry.test.js": `${POSIX_WORLD}; carry is not supported on Windows`,
   "claude-version.test.js": POSIX_WORLD,

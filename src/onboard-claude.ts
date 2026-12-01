@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, join, win32 } from "node:path";
 import { desktopName, desktopPlan, desktopVerification, installedDesktop, openDesktop, verifyDesktop } from "./desktop.js";
 import { prepareCarry, unsafeSessionPath } from "./carry.js";
+import { excludesChange } from "./claude-instructions.js";
 import { CREDENTIAL_VARS, STORAGE_OVERRIDE, SUPPORTED_SERIES, claudeSeries, checkSetupVersion, claudeVersion, findOnPath, profileEnv, runInteractive } from "./claude.js";
 import { NATIVE_PROVIDER_VARS, checkNativeEnvironment, inspectNativeAccount } from "./commands/switch.js";
 import { RoamrError, UsageError, type Ctx } from "./context.js";
@@ -167,6 +168,8 @@ export function createClaudeAdapter(probe = desktopInstallation, open = openDesk
       if (!isPrivateProfile(ctx, name)) throw new RoamrError(`cannot isolate '${name}': profile, credentials, settings or history use a shared link`);
       const native = requireNative(ctx);
       const details = ["Sign-in: native Claude Code login scoped to " + profileDir(ctx, name)];
+      const instructions = excludesChange(ctx, name);
+      details.push(instructions.detail);
       if (surface && installation) details.push(desktopVerification(surface.data, installation));
       if (surface) details.push(`Desktop launcher: ${surface.bundle}. Separate app data: ${surface.data}. Sign in and verify the workspace in Claude Desktop.`);
       let needsCarry = false;
@@ -189,7 +192,7 @@ export function createClaudeAdapter(probe = desktopInstallation, open = openDesk
           : `Session ${item.value} already exists in ${name}; preserve its copy.`);
       }
       return {
-        changes: [...enroll(ctx, name), ...(surface?.changes ?? [])], details, retainedPaths: surface ? [surface.data] : [],
+        changes: [...enroll(ctx, name), ...(instructions.change ? [instructions.change] : []), ...(surface?.changes ?? [])], details, retainedPaths: surface ? [surface.data] : [],
         async signedIn() {
           return (await inspectNativeAccount(ctx, native, name)).loggedIn;
         },

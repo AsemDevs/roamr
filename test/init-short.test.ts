@@ -6,7 +6,7 @@ import { RoamrError } from "../src/context.js";
 import { onboard, type OnboardingOptions } from "../src/commands/onboard.js";
 import { createClaudeAdapter } from "../src/onboard-claude.js";
 import { createCodexAdapter } from "../src/onboard-codex.js";
-import { addProfile, addSession, ctxFor, ID1, makeWorld, ROOT, run, scripted, writeList, type World } from "./helpers.js";
+import { addExcludes, addProfile, addSession, ctxFor, ID1, makeWorld, ROOT, run, scripted, writeList, type World } from "./helpers.js";
 
 function both(): World {
   const w = makeWorld();
@@ -269,6 +269,7 @@ test("an already configured, signed-in profile prints no frame and no confirm wo
   const w = makeWorld();
   addProfile(w, "me");
   addProfile(w, "dev");
+  addExcludes(w, "dev");
   writeList(w, ["me", "dev"]);
   writeFileSync(join(w.home, ".zshrc"), `alias claude-dev='CLAUDE_CONFIG_DIR="$HOME/.claude-dev" claude'\n`);
   const base: OnboardingOptions = { yes: false, dryRun: false, profiles: null, newProfile: "dev", share: null, aliases: true, completions: true, shortAlias: null };

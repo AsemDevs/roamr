@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A Claude Code profile no longer picks up the default profile's `~/.claude/CLAUDE.md`, `~/.claude/AGENTS.md`, `~/.claude/rules/` or their imports when you work in a folder under your home folder. `roamr init <name>` adds these paths to `claudeMdExcludes` in the profile's `settings.json`, keeping everything else in the file; the preview shows the change and `roamr undo` restores the file. Run `roamr init <name>` again for a profile made by an earlier release; `roamr doctor` warns until you do.
+
 ## 0.2.0
 
 ### Added

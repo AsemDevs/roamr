@@ -92,7 +92,7 @@ Claude Code reads its config folder from `CLAUDE_CONFIG_DIR`, and Codex from `CO
 | `claude-work` | Claude Code | `~/.claude-work` |
 | `codex-work` | Codex | `~/.codex-work` |
 
-Profiles can open the same project, so they see the same files. Only settings, login and conversations are separate. Sign-in and credentials stay with Claude Code and Codex. roamr keeps its own records in `~/.config/roamr` (or `$XDG_CONFIG_HOME/roamr`).
+Profiles can open the same project, so they see the same files. Only settings, login and conversations are separate. A Claude Code profile also skips the default profile's `~/.claude/CLAUDE.md`, `AGENTS.md` and `rules/`, which Claude Code would otherwise load for any project under your home folder. Sign-in and credentials stay with Claude Code and Codex. roamr keeps its own records in `~/.config/roamr` (or `$XDG_CONFIG_HOME/roamr`).
 
 ## Commands
 
