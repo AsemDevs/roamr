@@ -1,6 +1,6 @@
 {
   "name": "roamr",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "One machine, several Claude Code and Codex accounts, no logging out.",
   "keywords": [
     "claude",
