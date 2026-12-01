@@ -120,7 +120,7 @@ Profiles can open the same project, so they see the same files. Only settings, l
 | `--verbose` | Also list roamr's own files and the journal. |
 | `--with-desktop` | Also create a launcher for the macOS desktop app. |
 | `--md`, `--no-md` | Load the default profile's `CLAUDE.md` (or `AGENTS.md` when there is no `CLAUDE.md`) and `rules/` in this profile for projects under your home folder, or leave them out (default). For every project, use `--share CLAUDE.md`. |
-| `--no-sync`, `--sync` | Turn off the claude.ai account's skills, plugins and connectors in this profile (writes three keys to its `settings.json`), or keep them (default). Turning sync off on a profile that already synced moves those items to `.trash`; roamr cannot bring them back, Claude Code downloads them again once sync is on. Plugins need Claude Code 2.1.273 or later. |
+| `--no-sync`, `--sync` | Turn off the claude.ai account's skills, plugins and connectors in this profile (writes three keys to its `settings.json`), or keep them (default). Turning sync off on a profile that already synced moves those items to `.trash`; roamr cannot bring them back. Plugins need Claude Code 2.1.273 or later. |
 | `--from PROFILE --session UUID` | Copy one Claude conversation into the new profile. |
 | `--from PROFILE --copy-setting model` | Copy the Codex model setting into the new profile. |
 | `--share skills,plugins,…` | Link chosen items from `~/.claude` into the new profile: `skills`, `plugins`, `commands`, `hooks`, `CLAUDE.md`. Nothing is shared by default. `settings.json` is never shared, because it can hold the main account's keys. |
