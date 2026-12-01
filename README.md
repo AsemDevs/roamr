@@ -1,6 +1,6 @@
 # Roamr
 
-**Separate Claude Code and Codex profiles on one machine.** Each profile has its own login, settings, conversation history and launch command, so a work account and a personal account never mix.
+**Use your work and personal Claude Code and Codex accounts on one machine, without logging out.** Each account gets its own profile and launch command (`claude-work`, `claude-personal`), with its own login, settings and history. If a conversation started under the wrong account, `roamr carry` moves it to the right one and resumes it.
 
 [![npm](https://img.shields.io/npm/v/roamr)](https://www.npmjs.com/package/roamr)
 [![test](https://github.com/AsemDevs/roamr/actions/workflows/test.yml/badge.svg)](https://github.com/AsemDevs/roamr/actions/workflows/test.yml)
@@ -31,7 +31,7 @@ claude-work          # Claude Code, signed in as the work account
 
 ## Why roamr
 
-- **One laptop, several accounts.** Keep a client account and a personal account apart. Logins, settings and history live in separate folders.
+- **One machine, several accounts, no logging out.** Keep your work and personal accounts apart. Logins, settings and history live in separate folders.
 - **A launcher per profile.** `claude-work` opens the `work` profile in any project. No logging out and back in.
 - **Claude Code and Codex.** Set up profiles for either agent, side by side.
 - **Preview first, undo after.** Every setup shows its plan before writing, and `roamr undo` reverses the latest one.
@@ -92,7 +92,7 @@ Claude Code reads its config folder from `CLAUDE_CONFIG_DIR`, and Codex from `CO
 | `claude-work` | Claude Code | `~/.claude-work` |
 | `codex-work` | Codex | `~/.codex-work` |
 
-Profiles can open the same project, so they see the same files. Only settings, login and conversations are separate. A Claude Code profile also skips the default profile's `~/.claude/CLAUDE.md`, `AGENTS.md` and `rules/`, which Claude Code would otherwise load for any project under your home folder. Sign-in and credentials stay with Claude Code and Codex. roamr keeps its own records in `~/.config/roamr` (or `$XDG_CONFIG_HOME/roamr`).
+Profiles can open the same project, so they see the same files. Only settings, login and conversations are separate. A Claude Code profile also skips the default profile's `~/.claude/CLAUDE.md`, `AGENTS.md` and `rules/`, which Claude Code would otherwise load for any project under your home folder. It still sees the default profile's skills, commands and agents in `~/.claude` for projects under your home folder. Sign-in and credentials stay with Claude Code and Codex. roamr keeps its own records in `~/.config/roamr` (or `$XDG_CONFIG_HOME/roamr`).
 
 ## Commands
 

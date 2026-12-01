@@ -7,6 +7,10 @@
 - Codex profiles now report roamr's real version to Codex instead of a fixed number that went stale each release.
 - `roamr init --share` no longer links `settings.json` into a new Claude Code profile, and the interactive "Create a new profile" question no longer offers it. A linked `settings.json` gave the new profile the default profile's keys from `env` or `apiKeyHelper`, and later `roamr init <name>` runs refused the profile. `--share settings.json` now stops with a message and writes nothing. Profiles that already link it are left as they are; `roamr doctor` still warns about them.
 
+### Changed
+
+- The README and the npm description now lead with what roamr is for: several Claude Code and Codex accounts on one machine, without logging out. The README also notes that a profile still sees the default profile's skills, commands and agents for projects under your home folder.
+
 ## 0.2.1
 
 ### Fixed

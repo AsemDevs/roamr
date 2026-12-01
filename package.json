@@ -1,7 +1,7 @@
 {
   "name": "roamr",
   "version": "0.2.1",
-  "description": "Set up and launch separate Claude Code and Codex profiles.",
+  "description": "One machine, several Claude Code and Codex accounts, no logging out.",
   "keywords": [
     "claude",
     "claude-code",
