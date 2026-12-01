@@ -443,12 +443,28 @@ test("rerun without flags leaves sync keys that roamr did not record, and doctor
   run(w, ["init", "work", "--yes"]);
   writeList(w, ["me", "work"]);
   writeFileSync(settingsPath(w, "work"), JSON.stringify({ claudeMdExcludes: entries(w), ...SYNC_KEYS }));
-  run(w, ["init", "work", "--yes"]);
+  const rerun = run(w, ["init", "work", "--yes"]);
+  assert.match(rerun.stdout, /^Sync     claude\.ai skills, plugins and connectors off in settings\.json, not set by roamr \(--sync turns them on, --no-sync records it\)$/m);
   assert.deepEqual(read(settingsPath(w, "work")), { claudeMdExcludes: entries(w), ...SYNC_KEYS });
   const info = doctorChecks(w).find(c => c.area === "profile work" && /sync/.test(c.message));
   assert.equal(info?.level, "info");
-  assert.match(info?.message ?? "", /claude\.ai sync is off in .*settings\.json but not recorded by roamr/);
+  assert.match(info?.message ?? "", /claude\.ai sync is off in .*settings\.json but not recorded by roamr \(syncClaudeAiSkills, syncClaudeAiPlugins, disableClaudeAiConnectors\)/);
   assert.equal(info?.fix, "roamr init work --sync to turn it on, or --no-sync to record it");
+  const human = run(w, ["doctor"]).stdout;
+  assert.match(human, /claude\.ai sync is off in .*but not recorded by roamr.*\n +fix: roamr init work --sync to turn it on, or --no-sync to record it$/m);
+  assert.match(run(w, ["init", "work", "--sync", "--dry-run"]).stdout, /^Sync     claude\.ai skills, plugins and connectors synced \(add --no-sync\)$/m);
+});
+
+test("doctor names the sync keys when only some are set and not recorded", () => {
+  const w = makeWorld();
+  addProfile(w, "me");
+  run(w, ["init", "work", "--yes"]);
+  writeList(w, ["me", "work"]);
+  writeFileSync(settingsPath(w, "work"), JSON.stringify({ claudeMdExcludes: entries(w), syncClaudeAiSkills: false, disableClaudeAiConnectors: true }));
+  const info = doctorChecks(w).find(c => c.area === "profile work" && /sync/.test(c.message));
+  assert.equal(info?.level, "info");
+  assert.match(info?.message ?? "", /claude\.ai sync is partly off in .*settings\.json but not recorded by roamr \(syncClaudeAiSkills, disableClaudeAiConnectors\)$/);
+  assert.match(run(w, ["doctor"]).stdout, /partly off .*\n +fix: roamr init work --sync to turn it on, or --no-sync to record it$/m);
 });
 
 test("doctor reports info after undo past first launch leaves the --no-sync keys", () => {

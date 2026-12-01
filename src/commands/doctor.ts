@@ -186,7 +186,7 @@ export async function runDoctor(ctx: Ctx): Promise<Check[]> {
 export function printChecks(ctx: Ctx, checks: Check[]): void {
   for (const c of checks) {
     line(ctx, `  ${mark(ctx, c.level)} ${paint(ctx, "dim", c.area.padEnd(14))} ${c.message}`);
-    if (c.fix !== undefined && (c.level === "fail" || c.level === "warn")) line(ctx, `      ${paint(ctx, "dim", "fix:")} ${c.fix}`);
+    if (c.fix !== undefined && c.level !== "ok") line(ctx, `      ${paint(ctx, "dim", "fix:")} ${c.fix}`);
   }
 }
 

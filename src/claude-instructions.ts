@@ -137,6 +137,12 @@ export function excludesChange(ctx: Pick<Ctx, "home" | "platform">, name: string
   return profileSettingsChange(ctx, name, DEFAULT_INHERITANCE, false);
 }
 
+/** roamr's sync keys that a profile's settings.json already holds with roamr's values; none for a linked file. */
+export function syncKeysSet(ctx: Pick<Ctx, "home" | "platform">, name: string): string[] {
+  const state = readSettings(ctx, name);
+  return state.kind === "linked" ? [] : syncKeysOff(state.settings);
+}
+
 /** Problems with how a profile's settings.json matches its saved choices, each with a level and a fix. */
 export function inheritanceProblems(ctx: Pick<Ctx, "home" | "platform" | "env">, name: string): Array<{ level: "warn" | "info"; message: string; fix: string }> {
   if (name === ME) return [];
@@ -163,8 +169,9 @@ export function inheritanceProblems(ctx: Pick<Ctx, "home" | "platform" | "env">,
   const total = Object.keys(SYNC_OFF).length;
   if (!choice.sync && off.length < total) {
     problems.push({ level: "warn", message: `claude.ai sync is on in this profile: ${state.path} lacks ${total - off.length} of roamr's sync settings`, fix });
-  } else if (choice.sync && off.length === total) {
-    problems.push({ level: "info", message: `claude.ai sync is off in ${state.path} but not recorded by roamr`, fix: `roamr init ${name} --sync to turn it on, or --no-sync to record it` });
+  } else if (choice.sync && off.length > 0) {
+    const how = off.length === total ? "off" : "partly off";
+    problems.push({ level: "info", message: `claude.ai sync is ${how} in ${state.path} but not recorded by roamr (${off.join(", ")})`, fix: `roamr init ${name} --sync to turn it on, or --no-sync to record it` });
   }
   return problems;
 }

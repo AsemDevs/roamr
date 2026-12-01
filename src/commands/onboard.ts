@@ -4,7 +4,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { applyChanges, nextRunDir, withSetupLock, type Change } from "../changes.js";
 import { assertSupportedPlatform, errorMessage, RoamrError, UsageError, type Ctx } from "../context.js";
 import { pathEntries } from "../claude.js";
-import { DEFAULT_INHERITANCE, inheritanceFields, type Inheritance } from "../claude-instructions.js";
+import { DEFAULT_INHERITANCE, inheritanceFields, SYNC_OFF, syncKeysSet, type Inheritance } from "../claude-instructions.js";
 import { claudeAdapter } from "../onboard-claude.js";
 import { codexAdapter } from "../onboard-codex.js";
 import { LoginExitError, type ReuseItem, type RuntimeAdapter } from "../onboard-types.js";
@@ -318,7 +318,8 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
     row(`Desktop  ${desktop ? "included" + (desktopReason ? " (verify on this Mac)" : "") : desktopAvailable ? "not included (add --with-desktop)" : "not available here"}`);
     if (claude) {
       row(`Main md  ${md ? "loaded for projects under your home folder (--no-md leaves them out)" : "~/.claude CLAUDE.md (or AGENTS.md) and rules/ left out (add --md)"}`);
-      row(`Sync     claude.ai skills, plugins and connectors ${sync ? "synced (add --no-sync)" : "off (--sync turns them on)"}`);
+      const unrecordedOff = sync && !inherit?.removeSync && syncKeysSet(ctx, name).length === Object.keys(SYNC_OFF).length;
+      row(`Sync     claude.ai skills, plugins and connectors ${unrecordedOff ? "off in settings.json, not set by roamr (--sync turns them on, --no-sync records it)" : sync ? "synced (add --no-sync)" : "off (--sync turns them on)"}`);
     }
     for (const action of actions) row(action);
     for (const change of preview.changes) {
