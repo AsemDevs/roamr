@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
 import { accountsList } from "./commands/accounts.js";
@@ -17,6 +17,7 @@ import { loadList } from "./profiles.js";
 import { clackPrompter } from "./prompt.js";
 import { nearest } from "./suggest.js";
 import { findSessions } from "./sessions.js";
+import { version } from "./version.js";
 
 function mainHelp(ctx: Ctx): string {
   function syntax(command: string): string {
@@ -185,12 +186,6 @@ Examples:
 const COMMANDS = new Set(["init", "status", "doctor", "undo", "help"]);
 /** Every command shown in help; completion and typo suggestions list exactly these. */
 const VISIBLE_COMMANDS = [...COMMANDS, "list", "carry", "switch"];
-
-function version(): string {
-  const pkg: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  if (typeof pkg === "object" && pkg !== null && "version" in pkg && typeof pkg.version === "string") return pkg.version;
-  throw new RoamrError("package.json has no version");
-}
 
 function csv(value: string | undefined): string[] | null {
   return value === undefined ? null : value.split(",").map((s) => s.trim()).filter((s) => s !== "");

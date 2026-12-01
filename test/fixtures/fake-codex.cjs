@@ -15,6 +15,7 @@ if (args.includes("--version")) {
   readline.createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, method } = JSON.parse(line);
     if (method === "initialized") return;
+    if (method === "initialize" && process.env.FAKE_CODEX_INIT_LOG) fs.appendFileSync(process.env.FAKE_CODEX_INIT_LOG, line + "\n");
     const results = {
       initialize: { codexHome: home },
       "config/read": { config: { cli_auth_credentials_store: "file" } },
