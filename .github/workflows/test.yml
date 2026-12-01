@@ -1,0 +1,29 @@
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [22, 24]
+        include:
+          - os: windows-latest
+            node: 22
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Keep line endings as committed on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Ensure zsh is available on Linux
+        if: runner.os == 'Linux'
+        run: command -v zsh || (sudo apt-get update && sudo apt-get install -y zsh)
+      - run: npm ci
+      - run: npm test

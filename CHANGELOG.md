@@ -1,0 +1,30 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- Windows: `roamr init <name>` creates a Claude Code or Codex profile and a `.cmd` launcher in `%USERPROFILE%\.local\bin` that sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME` and starts the agent. `roamr list`, `roamr undo` and `roamr doctor` work for these profiles. roamr prints how to add the launcher folder to PATH and never changes PATH itself.
+- On Windows, `switch`, `carry`, `status`, `roamr` with no command, Claude enrollment options and `--from`/`--session` for Claude stop with a message naming what Windows supports.
+- CI runs the test suite on `windows-latest`. Tested with stand-in clients; real Claude Code and Codex on Windows are not yet verified.
+
+## 0.1.1
+
+- The README is rewritten: quick start, command and `init` option tables, safety and troubleshooting.
+
+### Fixed
+
+- `roamr init --dry-run` no longer prints the desktop build, CLI and OS versions when the desktop is not part of the plan, and no longer repeats the sign-in scope as a second sign-in line.
+
+## 0.1.0
+
+First release.
+
+- `roamr init <name>` creates a separate Claude Code or Codex profile with its own folder, launcher and login. `--claude`, `--codex` (or `--agent claude|codex`), `--with-desktop`, `--dry-run` and `--verbose` are supported.
+- `roamr list`, `roamr status` and `roamr doctor` show profiles, accounts, sessions and setup problems.
+- `roamr switch` changes the default Claude login and resumes a conversation. `roamr carry` copies one conversation into another profile.
+- `roamr undo` reverses the latest setup and keeps profile data and conversations.
+- `SECURITY.md` explains how to report a vulnerability privately through GitHub.
+- Installs from npm as `roamr`. Requires Node.js 22 or later on macOS or Linux.
+
+Known limits: Codex support covers setup only, desktop launchers are macOS only, Claude Code 2.1.x is the tested series (`roamr init` and `roamr doctor` warn on newer versions; `roamr switch` and `roamr carry` stop on anything but 2.1.x), and Codex must be 0.162.1 or later.

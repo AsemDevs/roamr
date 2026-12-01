@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "security $*" >> "${FAKE_TRIPWIRE:-/dev/null}"
+exit 1

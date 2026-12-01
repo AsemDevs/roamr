@@ -1,0 +1,55 @@
+{
+  "name": "roamr",
+  "version": "0.1.1",
+  "description": "Set up and launch separate Claude Code and Codex profiles.",
+  "keywords": [
+    "claude",
+    "claude-code",
+    "codex",
+    "cli",
+    "accounts",
+    "sessions"
+  ],
+  "license": "MIT",
+  "author": "Asem Abdo",
+  "type": "module",
+  "bin": {
+    "roamr": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && node -e \"require('fs').chmodSync('dist/cli.js',0o755)\"",
+    "build:test": "node -e \"require('fs').rmSync('build-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json",
+    "test": "npm run build && npm run build:test && node scripts/test.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm test"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.8.1",
+    "smol-toml": "1.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^7.0.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AsemDevs/roamr.git"
+  },
+  "homepage": "https://github.com/AsemDevs/roamr#readme",
+  "bugs": {
+    "url": "https://github.com/AsemDevs/roamr/issues"
+  }
+}
