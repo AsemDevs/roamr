@@ -181,3 +181,15 @@ test("failed atomic config writes discard only the temporary private copy", () =
   assert.deepEqual(readdirSync(target), ["config.toml"]);
   assert.equal(readFileSync(path, "utf8"), "concurrent edit");
 });
+
+test("Codex initialize reports the version in package.json", async () => {
+  const { w, ctx } = world();
+  const log = join(w.home, "initialize.log");
+  w.env.FAKE_CODEX_INIT_LOG = log;
+  const pending = await codexAdapter.plan(ctx, "work", null, false, false);
+  await pending.signIn();
+  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string };
+  const sent = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as { params: { clientInfo: unknown } });
+  assert.ok(sent.length > 0, "initialize was never sent");
+  for (const { params } of sent) assert.deepEqual(params.clientInfo, { name: "roamr", version: pkg.version });
+});

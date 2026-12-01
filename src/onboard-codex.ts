@@ -12,6 +12,7 @@ import type { Change } from "./changes.js";
 import { desktopName, desktopPlan, qualifiedDesktop } from "./onboard-codex-desktop.js";
 import { LoginExitError, type RuntimeAdapter, type ReuseItem } from "./onboard-types.js";
 import { shQuote } from "./shell.js";
+import { version } from "./version.js";
 import { cmdLauncher, cmdPath } from "./windows.js";
 
 /** Codex's `-c` value is TOML; Windows gets a literal string so cmd.exe never sees a double quote. */
@@ -96,7 +97,7 @@ async function inspectAccount(ctx: Ctx, dir: string): Promise<string | null> {
     }
   }
   async function verify(): Promise<string | null> {
-    const init = await request("initialize", { clientInfo: { name: "roamr", version: "0.2.1" }, capabilities: null });
+    const init = await request("initialize", { clientInfo: { name: "roamr", version: version() }, capabilities: null });
     if (typeof init.codexHome !== "string" || realpathSync(init.codexHome) !== realpathSync(dir)) {
       throw new RoamrError(`native Codex did not confirm the isolated home ${dir}`);
     }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Codex profiles now report roamr's real version to Codex instead of a fixed number that went stale each release.
+
 ## 0.2.1
 
 ### Fixed
