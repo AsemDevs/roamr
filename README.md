@@ -1,6 +1,6 @@
 # Roamr
 
-**Use your work and personal Claude Code and Codex accounts on one machine, without logging out.** Each account gets its own profile and launch command (`claude-work`, `claude-personal`), with its own login, settings and history. If a conversation started under the wrong account, `roamr carry` moves it to the right one and resumes it.
+**Use your work and personal Claude Code and Codex accounts on one machine, without logging out.** Each account gets its own profile and launch command (`claude-work`, `claude-personal`), with its own login, settings and history. If a conversation started under the wrong account, `roamr carry` copies it to the right Claude Code profile and resumes it there.
 
 [![npm](https://img.shields.io/npm/v/roamr)](https://www.npmjs.com/package/roamr)
 [![test](https://github.com/AsemDevs/roamr/actions/workflows/test.yml/badge.svg)](https://github.com/AsemDevs/roamr/actions/workflows/test.yml)
