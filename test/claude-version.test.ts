@@ -71,7 +71,7 @@ describe("init", () => {
     addProfile(w, "me");
     writeList(w, ["me"]);
     const opts: OnboardingOptions = { yes: false, dryRun: false, profiles: null, newProfile: "dev", share: null, aliases: true, completions: true, shortAlias: null, desktop: false };
-    const ctx = ctxFor(w, scripted([["confirm", true]]));
+    const ctx = ctxFor(w, scripted([["multiselect", ["sync"]], ["confirm", true]]));
     assert.equal(await onboard(ctx, opts, [createClaudeAdapter(() => null)]), 0);
     assert.match(ctx.out(), /Claude Code profile dev is ready/);
     assert.match(ctx.out(), /Claude Code 2\.2\.0 is newer than 2\.1\.x/);
@@ -96,7 +96,7 @@ describe("init", () => {
     writeList(w, ["me"]);
     addSession(w, "me", ID1);
     const opts: OnboardingOptions = { yes: false, dryRun: false, profiles: null, newProfile: "work", share: null, aliases: true, completions: true, shortAlias: null, desktop: false };
-    const ctx = ctxFor(w, scripted([["confirm", true]]));
+    const ctx = ctxFor(w, scripted([["multiselect", ["sync"]], ["confirm", true]]));
     assert.equal(await onboard(ctx, opts, [createClaudeAdapter(() => null)]), 0);
     assert.doesNotMatch(ctx.out(), /Reuse from an existing profile|Copy once/);
   });

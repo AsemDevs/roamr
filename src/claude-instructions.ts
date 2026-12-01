@@ -1,9 +1,24 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join, posix, win32 } from "node:path";
 import type { Change } from "./changes.js";
-import { errorMessage, RoamrError, type Ctx } from "./context.js";
-import { ME, profileDir } from "./paths.js";
+import { errorCode, errorMessage, RoamrError, type Ctx } from "./context.js";
+import { ME, profileDir, roamrHome } from "./paths.js";
 import { readOrNull } from "./shell.js";
+
+/** What a Claude profile takes from the main setup: the main instructions, and claude.ai account sync. */
+export interface Inheritance {
+  md: boolean;
+  sync: boolean;
+}
+
+export const DEFAULT_INHERITANCE: Inheritance = { md: false, sync: true };
+
+/** The settings roamr writes to turn off claude.ai account sync in a profile. */
+export const SYNC_OFF: Readonly<Record<string, boolean>> = {
+  syncClaudeAiSkills: false,
+  syncClaudeAiPlugins: false,
+  disableClaudeAiConnectors: true,
+};
 
 /** Claude Code matches these with picomatch; a one-character class keeps each literal. */
 function globLiteral(path: string): string {
@@ -17,9 +32,47 @@ export function instructionExcludes(ctx: Pick<Ctx, "home" | "platform">): string
   return [path.join(dir, "CLAUDE.md"), path.join(dir, "AGENTS.md"), globLiteral(path.join(dir, "rules")) + "/**"];
 }
 
+/** Reads the optional md and sync fields of an enrollment record; absent fields are the defaults. */
+export function inheritanceFields(data: object, path: string): Partial<Inheritance> {
+  const fields: Partial<Inheritance> = {};
+  if ("md" in data) {
+    if (data.md !== true) throw new RoamrError(`invalid md in ${path}: expected true or no md field`);
+    fields.md = true;
+  }
+  if ("sync" in data) {
+    if (data.sync !== false) throw new RoamrError(`invalid sync in ${path}: expected false or no sync field`);
+    fields.sync = false;
+  }
+  return fields;
+}
+
+function recordPath(ctx: Pick<Ctx, "home" | "env">, name: string): string {
+  return join(roamrHome(ctx), "onboarding", "claude", name + ".json");
+}
+
+/** The saved md and sync fields of a Claude profile, or null when it has no enrollment record. */
+export function savedInheritance(ctx: Pick<Ctx, "home" | "env">, name: string): Partial<Inheritance> | null {
+  const path = recordPath(ctx, name);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (e) {
+    if (errorCode(e) === "ENOENT") return null;
+    throw e;
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    throw new RoamrError(`invalid JSON in ${path}: ${errorMessage(e)}`);
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) throw new RoamrError(`invalid enrollment record at ${path}`);
+  return inheritanceFields(data, path);
+}
+
 type SettingsState =
   | { kind: "linked"; path: string }
-  | { kind: "file"; path: string; before: string | null; settings: Record<string, unknown>; missing: string[] };
+  | { kind: "file"; path: string; before: string | null; settings: Record<string, unknown>; excludes: string[] };
 
 /** Reads a profile's settings.json; malformed content is an error naming the file and the fix. */
 function readSettings(ctx: Pick<Ctx, "home" | "platform">, name: string): SettingsState {
@@ -44,38 +97,74 @@ function readSettings(ctx: Pick<Ctx, "home" | "platform">, name: string): Settin
   if (!Array.isArray(current) || !current.every(entry => typeof entry === "string")) {
     throw new RoamrError(`claudeMdExcludes in ${path} must be a list of strings; fix it, then rerun roamr init ${name}`);
   }
-  const missing = instructionExcludes(ctx).filter(entry => !current.includes(entry));
-  return { kind: "file", path, before, settings: record, missing };
+  return { kind: "file", path, before, settings: record, excludes: current };
 }
 
-/** The settings.json change for a new or existing profile, or why none is made. */
-export function excludesChange(ctx: Pick<Ctx, "home" | "platform">, name: string): { change: Change | null; detail: string } {
+function syncKeysOff(settings: Record<string, unknown>): string[] {
+  return Object.entries(SYNC_OFF).filter(([key, value]) => settings[key] === value).map(([key]) => key);
+}
+
+/**
+ * The settings.json change that gives a profile the chosen inheritance, or why none is made.
+ * `removeSync` drops roamr's sync keys when sync is on; without it, keys roamr did not record are left alone.
+ */
+export function profileSettingsChange(
+  ctx: Pick<Ctx, "home" | "platform">, name: string, choice: Inheritance, removeSync: boolean,
+): { change: Change | null; detail: string } {
   const state = readSettings(ctx, name);
   if (state.kind === "linked") {
     return { change: null, detail: `Instructions: ${state.path} is linked to another file; left unchanged, so ~/.claude instructions still load` };
   }
-  const detail = `Instructions: ${state.path} excludes ~/.claude CLAUDE.md, AGENTS.md and rules/`;
-  if (state.missing.length === 0) return { change: null, detail };
-  const existing = state.settings.claudeMdExcludes;
-  const entries = [...(Array.isArray(existing) ? existing : []), ...state.missing];
-  const after = JSON.stringify({ ...state.settings, claudeMdExcludes: entries }, null, 2) + "\n";
+  const ours = instructionExcludes(ctx);
+  const excludes = choice.md
+    ? state.excludes.filter(entry => !ours.includes(entry))
+    : [...state.excludes, ...ours.filter(entry => !state.excludes.includes(entry))];
+  const settings: Record<string, unknown> = { ...state.settings };
+  if (excludes.length > 0) settings.claudeMdExcludes = excludes;
+  else delete settings.claudeMdExcludes;
+  if (!choice.sync) Object.assign(settings, SYNC_OFF);
+  else if (removeSync) for (const key of syncKeysOff(settings)) delete settings[key];
+  const detail = choice.md
+    ? `Instructions: ${state.path} has none of roamr's claudeMdExcludes, so ~/.claude CLAUDE.md (or AGENTS.md) and rules/ load for projects under your home folder`
+    : `Instructions: ${state.path} excludes ~/.claude CLAUDE.md, AGENTS.md and rules/`;
+  if (JSON.stringify(settings) === JSON.stringify(state.settings)) return { change: null, detail };
+  const after = JSON.stringify(settings, null, 2) + "\n";
   return { change: { kind: "file", path: state.path, before: state.before, after }, detail };
 }
 
-/** Why a profile still loads ~/.claude instructions, or null when it does not. */
-export function excludesProblem(ctx: Pick<Ctx, "home" | "platform">, name: string): { message: string; fix: string } | null {
-  if (name === ME) return null;
+/** The settings.json change for a profile with the default inheritance. */
+export function excludesChange(ctx: Pick<Ctx, "home" | "platform">, name: string): { change: Change | null; detail: string } {
+  return profileSettingsChange(ctx, name, DEFAULT_INHERITANCE, false);
+}
+
+/** Problems with how a profile's settings.json matches its saved choices, each with a level and a fix. */
+export function inheritanceProblems(ctx: Pick<Ctx, "home" | "platform" | "env">, name: string): Array<{ level: "warn" | "info"; message: string; fix: string }> {
+  if (name === ME) return [];
   const fix = `roamr init ${name}`;
   let state: SettingsState;
+  let saved: Partial<Inheritance> | null;
   try {
+    saved = savedInheritance(ctx, name);
     state = readSettings(ctx, name);
   } catch (e) {
-    if (e instanceof RoamrError) return { message: e.message, fix };
+    if (e instanceof RoamrError) return [{ level: "warn", message: e.message, fix }];
     throw e;
   }
+  const choice = { ...DEFAULT_INHERITANCE, ...saved };
   if (state.kind === "linked") {
-    return { message: `${state.path} is linked to another file, so ~/.claude instructions load in this profile`, fix: `replace the link with a file of its own, then ${fix}` };
+    return [{ level: "warn", message: `${state.path} is linked to another file, so ~/.claude instructions load in this profile`, fix: `replace the link with a file of its own, then ${fix}` }];
   }
-  if (state.missing.length === 0) return null;
-  return { message: `~/.claude instructions load in this profile: ${state.path} lacks ${state.missing.length} of roamr's claudeMdExcludes entries`, fix };
+  const problems: Array<{ level: "warn" | "info"; message: string; fix: string }> = [];
+  const missing = instructionExcludes(ctx).filter(entry => !state.excludes.includes(entry));
+  if (!choice.md && missing.length > 0) {
+    problems.push({ level: "warn", message: `~/.claude instructions load in this profile: ${state.path} lacks ${missing.length} of roamr's claudeMdExcludes entries`, fix });
+  }
+  const off = syncKeysOff(state.settings);
+  const total = Object.keys(SYNC_OFF).length;
+  if (!choice.sync && off.length < total) {
+    problems.push({ level: "warn", message: `claude.ai sync is on in this profile: ${state.path} lacks ${total - off.length} of roamr's sync settings`, fix });
+  } else if (choice.sync && off.length === total) {
+    problems.push({ level: "info", message: `claude.ai sync is off in ${state.path} but not recorded by roamr`, fix: `roamr init ${name} --sync to turn it on, or --no-sync to record it` });
+  }
+  return problems;
 }

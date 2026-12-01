@@ -1,4 +1,5 @@
 import type { Change } from "./changes.js";
+import type { Inheritance } from "./claude-instructions.js";
 import { RoamrError, type Ctx } from "./context.js";
 
 /** The native login process exited non-zero; the exit code is passed through. */
@@ -14,6 +15,12 @@ export interface ReuseItem {
   flag: "session" | "copy-setting";
   value: string;
   label: string;
+}
+
+/** The chosen inheritance for a Claude profile; `removeSync` drops roamr's sync keys when sync is on. */
+export interface InheritPlan {
+  choice: Inheritance;
+  removeSync: boolean;
 }
 
 export interface ProfileSetup {
@@ -40,5 +47,5 @@ export interface RuntimeAdapter {
   reuse(ctx: Ctx, name: string): Promise<ReuseItem[]>;
   /** Why reuse(ctx, name) returns nothing for reasons other than an empty source, if known. */
   reuseUnavailable?(ctx: Ctx, name: string): string | undefined;
-  plan(ctx: Ctx, name: string, item: ReuseItem | null, desktop: boolean, enrolled: boolean, previousDesktop?: boolean): Promise<ProfileSetup>;
+  plan(ctx: Ctx, name: string, item: ReuseItem | null, desktop: boolean, enrolled: boolean, previousDesktop?: boolean, inherit?: InheritPlan): Promise<ProfileSetup>;
 }

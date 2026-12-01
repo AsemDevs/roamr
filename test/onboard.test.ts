@@ -23,9 +23,9 @@ test("Claude picker and direct replay create the same setup and retain the last 
       writeList(w, ["me"]);
       addSession(w, "me", ID1);
       const prompt = picker
-        ? scripted([["select", ":new"], ["text", "work"], ["select", reuse ? "reuse" : "fresh"],
+        ? scripted([["select", ":new"], ["text", "work"], ["multiselect", ["sync"]], ["select", reuse ? "reuse" : "fresh"],
           ...(reuse ? [["select", ID1] as ["select", string]] : []), ["confirm", true]])
-        : scripted([["confirm", true]]);
+        : scripted([["multiselect", ["sync"]], ["confirm", true]]);
       const opts = picker ? initial : { ...initial, newProfile: "work", runtime: "claude", ...(reuse && { source: "me", session: ID1 }) };
       const ctx = ctxFor(w, prompt);
       assert.equal(await onboard(ctx, opts, [createClaudeAdapter(() => null)]), 0, ctx.out());
@@ -92,7 +92,7 @@ test("discovery and direct setup fail before writing on missing decisions or uns
 
 test("cancelled preview creates no setup or credentials", async () => {
   const w = makeWorld();
-  const ctx = ctxFor(w, scripted([["confirm", false]]));
+  const ctx = ctxFor(w, scripted([["multiselect", ["sync"]], ["confirm", false]]));
   assert.equal(await onboard(ctx, { ...initial, newProfile: "work", runtime: "claude" }), 0);
   assert.ok(!existsSync(join(w.home, ".claude-work")));
   assert.ok(!existsSync(join(w.home, ".config/roamr")));

@@ -94,7 +94,7 @@ test("the default preview shows what the user decides and hides Roamr's own file
   assert.equal(first.code, 0, first.stderr);
   const out = first.stdout;
   const labels = out.split("\n").map(l => l.split(/\s\s+/)[0]);
-  assert.deepEqual(labels.slice(0, 6), ["Agent", "Profile", "Folder", "Command", "Sign-in", "Desktop"]);
+  assert.deepEqual(labels.slice(0, 8), ["Agent", "Profile", "Folder", "Command", "Sign-in", "Desktop", "Main md", "Sync"]);
   assert.match(out, /^Folder   ~\/\.claude-dev$/m);
   assert.match(out, /^Command  claude-dev  \(~\/\.local\/bin\/claude-dev\)$/m);
   assert.doesNotMatch(out, /Reuse/);
@@ -102,7 +102,7 @@ test("the default preview shows what the user decides and hides Roamr's own file
   assert.match(out, /Desktop  (not included \(add --with-desktop\)|not available here)/);
   assert.doesNotMatch(out, /Journal|Record|onboarding|\/profiles|Same setup later|Build \d|CLI \d/);
   assert.ok(!out.includes(w.home), out);
-  assert.ok(out.trimEnd().split("\n").length <= 9, out);
+  assert.ok(out.trimEnd().split("\n").length <= 11, out);
 });
 
 test("--verbose and --dry-run add Roamr's files, with the record listed once", () => {
@@ -136,10 +136,10 @@ test("help and completion lead with the short form", () => {
 test("at a terminal a named profile skips the agent question and a bare init asks with Claude preselected", async () => {
   const base: OnboardingOptions = { yes: false, dryRun: false, profiles: null, newProfile: null, share: null, aliases: true, completions: true, shortAlias: null };
   const adapters = () => [createClaudeAdapter(() => null), createCodexAdapter(() => null)];
-  const named = scripted([["confirm", false]]);
+  const named = scripted([["multiselect", ["sync"]], ["confirm", false]]);
   assert.equal(await onboard(ctxFor(both(), named), { ...base, newProfile: "dev" }, adapters()), 0);
-  assert.deepEqual(named.asked, ["Apply these changes and sign in?"]);
-  assert.equal(named.questions[0]?.initial, true);
+  assert.deepEqual(named.asked, ["What should dev take from your main setup?", "Apply these changes and sign in?"]);
+  assert.equal(named.questions[1]?.initial, true);
   const bare = scripted([["select", "codex"], ["text", "dev"], ["confirm", false]]);
   assert.equal(await onboard(ctxFor(both(), bare), base, adapters()), 0);
   assert.equal(bare.questions[0]?.message, "Which agent?");
@@ -171,7 +171,7 @@ test("an included desktop with an unfamiliar build says to verify before the con
     explain?.("Unfamiliar build: verify on this Mac.");
     return { executable: "/fixture/desktop", qualification: "q" };
   });
-  const ctx = ctxFor(w, scripted([["confirm", false]]));
+  const ctx = ctxFor(w, scripted([["multiselect", ["sync"]], ["confirm", false]]));
   const base: OnboardingOptions = { yes: false, dryRun: false, profiles: null, newProfile: "dev", share: null, aliases: true, completions: true, shortAlias: null, desktop: true };
   assert.equal(await onboard(ctx, base, [adapter]), 0);
   assert.match(ctx.out(), /^│  Desktop  included \(verify on this Mac\)$/m);
@@ -201,7 +201,7 @@ test("human output shows ~ for paths under HOME, other paths stay absolute, --js
 test("a failed sign-in says what exists and how to finish, and keeps the exit code", async () => {
   const w = makeWorld({ FAKE_LOGIN_EXIT: "7" });
   const base: OnboardingOptions = { yes: false, dryRun: false, profiles: null, newProfile: "dev", share: null, aliases: true, completions: true, shortAlias: null };
-  const ctx = ctxFor(w, scripted([["confirm", true]]));
+  const ctx = ctxFor(w, scripted([["multiselect", ["sync"]], ["confirm", true]]));
   await assert.rejects(onboard(ctx, base, [createClaudeAdapter(() => null)]), (e: unknown) => {
     assert.ok(e instanceof RoamrError);
     assert.equal(e.exitCode, 7);
@@ -229,12 +229,12 @@ test("the preview joins the prompt frame whenever a prompt follows, and only the
   const frame = /[┌│└◆]/;
   const base: OnboardingOptions = { yes: false, dryRun: false, profiles: null, newProfile: "dev", share: null, aliases: true, completions: true, shortAlias: null };
   const adapter = () => [createClaudeAdapter(() => null)];
-  const coloured = ctxFor(makeWorld(), scripted([["confirm", false]]));
+  const coloured = ctxFor(makeWorld(), scripted([["multiselect", ["sync"]], ["confirm", false]]));
   coloured.color = true;
   assert.equal(await onboard(coloured, base, adapter()), 0);
   assert.match(coloured.out(), /^┌  roamr init dev\n│  Agent    Claude Code\n│  Profile  dev\n/);
   assert.match(coloured.out(), /lists the files\)\nCancelled before applying\.\n$/);
-  const noColor = ctxFor(makeWorld({ NO_COLOR: "1" }), scripted([["confirm", false]]));
+  const noColor = ctxFor(makeWorld({ NO_COLOR: "1" }), scripted([["multiselect", ["sync"]], ["confirm", false]]));
   assert.equal(noColor.color, false);
   assert.equal(await onboard(noColor, base, adapter()), 0);
   assert.match(noColor.out(), /^┌  roamr init dev\n│  Agent    Claude Code\n/);
