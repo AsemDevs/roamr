@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSy
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { init } from "../src/commands/init.js";
+import { UsageError } from "../src/context.js";
 import type { World } from "./helpers.js";
 import { addProfile, calls, ctxFor, makeWorld, run, scripted, snapshotConfig, writeList } from "./helpers.js";
 
@@ -363,6 +364,23 @@ describe("init at a terminal", () => {
     assert.match(prompt.asked[1] ?? "", /Include 'ada' anyway\? Enterprise: may belong to an organization/);
     assert.match(ctx.out(), /enrolled profiles: me, org, local\n/);
     assert.match(ctx.out(), /excluded, never checked again: ada/);
+  });
+
+  test("a refused --share stops before any question or profile scan", async () => {
+    const w = enrolledWorld();
+    const before = snapshotConfig(w, { files: true });
+    for (const share of [["settings.json"], ["skills", "nope"]]) {
+      const prompt = scripted([]);
+      const ctx = ctxFor(w, prompt);
+      await assert.rejects(
+        init(ctx, { yes: false, dryRun: false, profiles: null, newProfile: "demo2", share, aliases: true, completions: true, shortAlias: null }),
+        (e: unknown) => e instanceof UsageError && /settings\.json is not shared|cannot share 'nope'/.test(e.message),
+      );
+      assert.deepEqual(prompt.asked, []);
+      assert.equal(ctx.out(), "", "nothing printed before the refusal");
+    }
+    assert.equal(calls(w).length, 0, "Claude Code was not run");
+    assert.deepEqual(snapshotConfig(w, { files: true }), before);
   });
 
   test("declining the apply question writes nothing", async () => {

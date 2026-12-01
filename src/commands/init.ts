@@ -169,13 +169,6 @@ async function choose(ctx: Ctx, opts: InitOptions, names: string[], candidates: 
   if (newProfile !== null) {
     const problem = newProfileProblem(ctx, newProfile);
     if (problem !== undefined) throw new UsageError(problem);
-    for (const s of share) {
-      if (NEVER_SHARED.includes(s)) throw new UsageError(`${s} is never shared: each profile needs its own session history and memory`);
-      if (s === "settings.json") {
-        throw new UsageError("settings.json is not shared: it can carry the main account's keys (env, apiKeyHelper) into the new profile. Share the other items and set settings in the new profile");
-      }
-      if (!SHAREABLE.includes(s)) throw new UsageError(`cannot share '${s}'; choose from ${SHAREABLE.join(", ")}`);
-    }
   }
 
   const all = newProfile === null ? included : [...included, newProfile];
@@ -281,6 +274,13 @@ function checkOptions(opts: InitOptions, shell: Shell | null): void {
     throw new UsageError(`--short-alias must be one of ${SHORT_ALIASES.join(", ")}`);
   }
   if (opts.share !== null && opts.newProfile === null) throw new UsageError("--share applies only with --new NAME");
+  for (const s of opts.share ?? []) {
+    if (NEVER_SHARED.includes(s)) throw new UsageError(`${s} is never shared: each profile needs its own session history and memory`);
+    if (s === "settings.json") {
+      throw new UsageError("settings.json is not shared: it can carry the main account's keys (env, apiKeyHelper) into the new profile. Share the other items and set settings in the new profile");
+    }
+    if (!SHAREABLE.includes(s)) throw new UsageError(`cannot share '${s}'; choose from ${SHAREABLE.join(", ")}`);
+  }
   if (opts.shortAlias !== null && shell === null) throw new UsageError("--short-alias needs zsh, bash or fish as $SHELL");
 }
 
