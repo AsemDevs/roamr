@@ -92,7 +92,7 @@ Claude Code reads its config folder from `CLAUDE_CONFIG_DIR`, and Codex from `CO
 | `claude-work` | Claude Code | `~/.claude-work` |
 | `codex-work` | Codex | `~/.codex-work` |
 
-Profiles can open the same project, so they see the same files. Only settings, login and conversations are separate. A Claude Code profile also skips the default profile's `~/.claude/CLAUDE.md`, `AGENTS.md` and `rules/`, which Claude Code would otherwise load for any project under your home folder. It still sees the default profile's skills, commands and agents in `~/.claude` for projects under your home folder. Sign-in and credentials stay with Claude Code and Codex. roamr keeps its own records in `~/.config/roamr` (or `$XDG_CONFIG_HOME/roamr`).
+Profiles can open the same project, so they see the same files. Only settings, login and conversations are separate. A Claude Code profile also skips the default profile's `~/.claude/CLAUDE.md`, `AGENTS.md` and `rules/`, which Claude Code would otherwise load for any project under your home folder; `--md` keeps them. It still sees the default profile's skills, commands and agents in `~/.claude` for folders under your home folder that are not in their own git repository. Sign-in and credentials stay with Claude Code and Codex. roamr keeps its own records in `~/.config/roamr` (or `$XDG_CONFIG_HOME/roamr`).
 
 ## Commands
 
@@ -119,6 +119,8 @@ Profiles can open the same project, so they see the same files. Only settings, l
 | `-y`, `--yes` | Apply without asking. Needed when the input is piped. |
 | `--verbose` | Also list roamr's own files and the journal. |
 | `--with-desktop` | Also create a launcher for the macOS desktop app. |
+| `--md`, `--no-md` | Load the default profile's `CLAUDE.md` (or `AGENTS.md` when there is no `CLAUDE.md`) and `rules/` in this profile for projects under your home folder, or leave them out (default). For every project, use `--share CLAUDE.md`. |
+| `--no-sync`, `--sync` | Turn off the claude.ai account's skills, plugins and connectors in this profile (writes three keys to its `settings.json`), or keep them (default). Turning sync off on a profile that already synced moves those items to `.trash`; roamr cannot bring them back, Claude Code downloads them again once sync is on. Plugins need Claude Code 2.1.273 or later. |
 | `--from PROFILE --session UUID` | Copy one Claude conversation into the new profile. |
 | `--from PROFILE --copy-setting model` | Copy the Codex model setting into the new profile. |
 | `--share skills,plugins,…` | Link chosen items from `~/.claude` into the new profile: `skills`, `plugins`, `commands`, `hooks`, `CLAUDE.md`. Nothing is shared by default. `settings.json` is never shared, because it can hold the main account's keys. |
@@ -131,7 +133,12 @@ roamr init                                 # choose everything at a terminal
 roamr init work --codex                    # a Codex profile
 roamr init work --from me --session <id>   # start from one existing conversation
 roamr init --yes --profiles me,work        # enroll two profiles without asking
+roamr init work --no-sync                  # no claude.ai skills, plugins or connectors
 ```
+
+At a terminal, `roamr init` asks what a new Claude Code profile takes from your main setup: the main instructions (`--md`) and the claude.ai account's skills, plugins and connectors (`--sync`). Pressing Enter keeps the defaults. A flag answers its part of the question; `-y` with a name, `--dry-run` and piped runs do not ask. roamr remembers the choice, so a later `roamr init <name>` keeps it; pass the opposite flag to change it.
+
+`roamr undo` takes back `--md` or `--no-sync` exactly only before the profile's first launch. After that, Claude Code has added its own keys to `settings.json`, so undo leaves that file as it is: rerun `roamr init <name> --no-md` or `--sync` instead. An older roamr run on a `--md` profile adds the exclusions back.
 
 ## Switching accounts and moving conversations
 

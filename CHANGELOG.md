@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `roamr init <name> --md` keeps the default profile's `CLAUDE.md` (or `AGENTS.md`) and `rules/` in a Claude Code profile for projects under your home folder, by leaving out roamr's `claudeMdExcludes` entries. `--no-md` puts them back.
+- `roamr init <name> --no-sync` turns off the claude.ai account's skills, plugins and connectors in a Claude Code profile by writing `syncClaudeAiSkills: false`, `syncClaudeAiPlugins: false` and `disableClaudeAiConnectors: true` to its `settings.json`. `--sync` removes them.
+- At a terminal, `roamr init` asks what a new Claude Code profile takes from your main setup, with or without a name. Enter keeps today's behaviour. roamr remembers the answer, the preview shows it, and `roamr doctor` checks the profile against it.
+
+### Notes
+
+- `roamr undo` restores these choices exactly only before the profile's first launch; afterwards rerun `roamr init <name>` with the opposite flag.
+- An older roamr release run on a `--md` profile adds the exclusions back.
+- The README now says that the default profile's skills, commands and agents load only for folders under your home folder that are not in their own git repository.
+
 ## 0.2.2
 
 ### Fixed
