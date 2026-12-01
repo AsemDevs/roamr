@@ -121,7 +121,7 @@ Profiles can open the same project, so they see the same files. Only settings, l
 | `--with-desktop` | Also create a launcher for the macOS desktop app. |
 | `--from PROFILE --session UUID` | Copy one Claude conversation into the new profile. |
 | `--from PROFILE --copy-setting model` | Copy the Codex model setting into the new profile. |
-| `--share settings.json,skills,…` | Link chosen items from `~/.claude` into the new profile. Nothing is shared by default. |
+| `--share skills,plugins,…` | Link chosen items from `~/.claude` into the new profile: `skills`, `plugins`, `commands`, `hooks`, `CLAUDE.md`. Nothing is shared by default. `settings.json` is never shared, because it can hold the main account's keys. |
 | `--profiles a,b` | Choose which Claude profiles roamr manages. |
 | `--short-alias rr\|ro` | Also add a short alias for roamr. Off unless asked. |
 | `--no-aliases`, `--no-completions` | Skip the `claude-<name>` aliases or the shell completions. |

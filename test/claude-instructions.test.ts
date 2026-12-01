@@ -92,7 +92,7 @@ test("--dry-run previews the settings.json change and the excluded files without
   assert.ok(!existsSync(join(w.home, ".claude-work")));
 });
 
-test("legacy --new writes the excludes unless settings.json is shared, which stays linked and untouched", () => {
+test("legacy --new writes the excludes and refuses to share settings.json", () => {
   const w = makeWorld();
   addProfile(w, "me");
   writeFileSync(join(w.home, ".claude", "settings.json"), "{}\n");
@@ -101,8 +101,9 @@ test("legacy --new writes the excludes unless settings.json is shared, which sta
   assert.deepEqual(read(settingsPath(w, "work")), { claudeMdExcludes: entries(w) });
 
   const shared = run(w, ["init", "--yes", "--new", "lab", "--share", "settings.json"]);
-  assert.match(shared.stdout, /\.claude-lab\/settings\.json is shared with ~\/\.claude; left unchanged/);
-  assert.equal(readlinkSync(settingsPath(w, "lab")), join(w.home, ".claude", "settings.json"));
+  assert.equal(shared.code, 2);
+  assert.match(shared.stderr, /settings\.json is not shared/);
+  assert.ok(!existsSync(join(w.home, ".claude-lab")));
   assert.equal(readFileSync(join(w.home, ".claude", "settings.json"), "utf8"), "{}\n");
 });
 

@@ -141,7 +141,8 @@ Long forms:
 Claude enrollment (manage the profiles list, aliases and completions):
   --profiles a,b         profiles to opt in (default: your existing list)
   --share a,b            what the new profile links from ~/.claude
-                         (settings.json, skills, plugins, commands, hooks, CLAUDE.md; default none)
+                         (skills, plugins, commands, hooks, CLAUDE.md; default none;
+                         settings.json is never shared)
   --no-aliases           do not add claude-<name> aliases
   --no-completions       do not install completions
   --short-alias rr|ro    also add a short alias for roamr (off unless asked)
