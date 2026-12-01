@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Change } from "../changes.js";
 import { applyChanges, describeChange, withSetupLock } from "../changes.js";
 import type { AuthStatus } from "../claude.js";
+import { excludesChange } from "../claude-instructions.js";
 import { authStatus, checkSetupVersion, checkStorageEnvironment, claudeVersion, isPersonalPlan, planLabel, profileEnv, requireClaude } from "../claude.js";
 import type { Ctx } from "../context.js";
 import { assertSupportedPlatform, errorMessage, RoamrError, UsageError } from "../context.js";
@@ -241,6 +242,10 @@ function buildChanges(ctx: Ctx, sel: Selection, shell: Shell | null): Change[] {
     const dir = profileDir(ctx, sel.newProfile);
     changes.push({ kind: "mkdir", path: dir });
     for (const s of sel.share) changes.push({ kind: "symlink", path: join(dir, s), target: join(profileDir(ctx, ME), s) });
+    if (!sel.share.includes("settings.json")) {
+      const { change } = excludesChange(ctx, sel.newProfile);
+      if (change !== null) changes.push(change);
+    }
   }
 
   if (shell !== null) {
@@ -332,6 +337,9 @@ export async function init(ctx: Ctx, opts: InitOptions): Promise<number> {
     line(ctx, paint(ctx, "bold", "Plan"));
     line(ctx, `  enrolled profiles: ${summary.included.join(", ") || "(none)"}`);
     if (sel.excluded.length > 0) line(ctx, `  excluded, never checked again: ${sel.excluded.join(", ")}`);
+    if (sel.newProfile !== null && sel.share.includes("settings.json")) {
+      line(ctx, `  ${profileDir(ctx, sel.newProfile)}/settings.json is shared with ~/.claude; left unchanged, so ~/.claude instructions still load`);
+    }
     for (const n of sel.dropped) line(ctx, `  ${mark(ctx, "warn")} '${n}' was on your list but ${profileDir(ctx, n)} is gone; it will be removed from the list`);
     if (shell === null) line(ctx, paint(ctx, "dim", `  shell ${ctx.env.SHELL ?? "(unset)"} is not zsh, bash or fish; skipping aliases and completions`));
     line(ctx);

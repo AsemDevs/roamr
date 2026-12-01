@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { STORAGE_OVERRIDE } from "../src/claude.js";
 import { claudeAdapter } from "../src/onboard-claude.js";
 import { onboardingCommand, profileAlias } from "../src/shell.js";
-import { ID1, ROOT, addProfile, calls, ctxFor, makeWorld, run, writeList } from "./helpers.js";
+import { ID1, ROOT, addExcludes, addProfile, calls, ctxFor, makeWorld, run, writeList } from "./helpers.js";
 
 test("bare startup discovers Codex and lists enrolled commands without Claude", () => {
   const w = makeWorld();
@@ -84,6 +84,7 @@ test("a prior enrolled Claude launcher upgrades without overwriting customized s
 test("an enrolled Claude alias is recognized without creating a launcher, journal or login", () => {
   const w = makeWorld();
   const profile = addProfile(w, "org");
+  addExcludes(w, "org");
   writeList(w, ["me", "org"]);
   const rc = join(w.home, ".zshrc");
   const shortHome = { ...ctxFor(w, null), home: "/Users/example", env: { ...w.env, ZDOTDIR: w.home } };
@@ -107,6 +108,7 @@ test("an enrolled Claude alias is recognized without creating a launcher, journa
   assert.ok(!existsSync(join(w.home, ".local/bin/claude-org")));
   assert.ok(!existsSync(join(w.home, ".config/roamr/runs")));
   assert.ok(!calls(w).some(c => c.args[1] === "login"));
+  rmSync(join(profile, "settings.json"));
   symlinkSync(join(w.home, "active-settings"), join(profile, "settings.json"));
   assert.match(run(w, args).stderr, /shared link/);
 });

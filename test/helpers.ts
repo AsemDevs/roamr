@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlink
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PassThrough } from "node:stream";
+import { instructionExcludes } from "../src/claude-instructions.js";
 import type { Ctx } from "../src/context.js";
 import type { Choice, Prompter } from "../src/prompt.js";
 
@@ -70,6 +71,13 @@ export function addProfile(w: World, name: string, auth: AuthFixture | null = { 
   writeFileSync(join(dir, "sessions", `99999.${"ab".repeat(8)}.key`), JSON.stringify({ peerToken: CANARY }));
   if (auth !== null) writeFileSync(join(dir, "fake-auth.json"), JSON.stringify(auth));
   return dir;
+}
+
+/** Writes the settings.json that setup leaves in a fully configured Claude profile. */
+export function addExcludes(w: World, name: string): string {
+  const path = join(w.home, `.claude-${name}`, "settings.json");
+  writeFileSync(path, JSON.stringify({ claudeMdExcludes: instructionExcludes({ home: w.home, platform: process.platform }) }, null, 2) + "\n");
+  return path;
 }
 
 export function writeList(w: World, lines: string[]): void {
