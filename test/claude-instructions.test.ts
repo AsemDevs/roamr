@@ -138,7 +138,8 @@ test("doctor warns when an enrolled profile lacks the excludes or links its sett
 
 const SYNC_KEYS = { syncClaudeAiSkills: false, syncClaudeAiPlugins: false, disableClaudeAiConnectors: true };
 const recordPath = (w: World, name: string) => join(w.home, ".config/roamr/onboarding/claude", `${name}.json`);
-const QUESTION = (name: string) => `What should ${name} take from your main setup?\nSelect nothing for a clean profile.`;
+const ONE_ITEM = (name: string) => `What should ${name} take from your main setup?`;
+const QUESTION = (name: string) => `${ONE_ITEM(name)}\nSelect nothing to leave both out.`;
 const claudeOnly = () => [createClaudeAdapter(() => null)];
 const options = (extra: Partial<OnboardingOptions> = {}): OnboardingOptions =>
   ({ yes: false, dryRun: false, profiles: null, newProfile: "dev", share: null, aliases: true, completions: true, shortAlias: null, ...extra });
@@ -364,13 +365,21 @@ test("choosing main md and no sync writes both and prints the Same setup later l
 test("a flag removes its item from the question; both flags skip it", async () => {
   const one = scripted([["multiselect", []], ["confirm", false]]);
   assert.equal(await onboard(ctxFor(makeWorld(), one), options({ md: true }), claudeOnly()), 0);
-  assert.deepEqual(one.questions[0], { message: QUESTION("dev"), values: ["sync"], initial: ["sync"] });
+  assert.deepEqual(one.questions[0], { message: ONE_ITEM("dev"), values: ["sync"], initial: ["sync"] });
   const other = scripted([["multiselect", []], ["confirm", false]]);
   assert.equal(await onboard(ctxFor(makeWorld(), other), options({ sync: false }), claudeOnly()), 0);
-  assert.deepEqual(other.questions[0], { message: QUESTION("dev"), values: ["md"], initial: [] });
+  assert.deepEqual(other.questions[0], { message: ONE_ITEM("dev"), values: ["md"], initial: [] });
   const both = scripted([["confirm", false]]);
   assert.equal(await onboard(ctxFor(makeWorld(), both), options({ md: false, sync: true }), claudeOnly()), 0);
   assert.deepEqual(both.asked, ["Apply these changes and sign in?"]);
+});
+
+test("a one-item question after --md, --no-md, --sync or --no-sync does not offer the empty-selection hint", async () => {
+  for (const flag of [{ md: true }, { md: false }, { sync: true }, { sync: false }]) {
+    const prompt = scripted([["multiselect", []], ["confirm", false]]);
+    assert.equal(await onboard(ctxFor(makeWorld(), prompt), options(flag), claudeOnly()), 0);
+    assert.equal(prompt.questions[0]?.message, ONE_ITEM("dev"), JSON.stringify(flag));
+  }
 });
 
 test("init NAME does not ask with -y, --dry-run, piped input or CLAUDECODE set", async () => {
