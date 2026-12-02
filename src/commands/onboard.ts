@@ -240,7 +240,7 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
       ...(opts.md === undefined ? [{ value: "md", label: "Main CLAUDE.md (or AGENTS.md) and rules/ (projects under your home folder)" }] : []),
       ...(opts.sync === undefined ? [{ value: "sync", label: "claude.ai skills, plugins and connectors" }] : []),
     ];
-    const picked = await ctx.prompt.multiselect(`What should ${name} take from your main setup?`, items, opts.sync === undefined ? ["sync"] : []);
+    const picked = await ctx.prompt.multiselect(`What should ${name} take from your main setup?\nSelect nothing for a clean profile.`, items, opts.sync === undefined ? ["sync"] : []);
     if (opts.md === undefined) md = picked.includes("md");
     if (opts.sync === undefined) sync = picked.includes("sync");
     inheritAnswered = md !== DEFAULT_INHERITANCE.md || sync !== DEFAULT_INHERITANCE.sync;

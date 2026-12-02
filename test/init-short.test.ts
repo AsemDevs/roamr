@@ -138,7 +138,7 @@ test("at a terminal a named profile skips the agent question and a bare init ask
   const adapters = () => [createClaudeAdapter(() => null), createCodexAdapter(() => null)];
   const named = scripted([["multiselect", ["sync"]], ["confirm", false]]);
   assert.equal(await onboard(ctxFor(both(), named), { ...base, newProfile: "dev" }, adapters()), 0);
-  assert.deepEqual(named.asked, ["What should dev take from your main setup?", "Apply these changes and sign in?"]);
+  assert.deepEqual(named.asked, ["What should dev take from your main setup?\nSelect nothing for a clean profile.", "Apply these changes and sign in?"]);
   assert.equal(named.questions[1]?.initial, true);
   const bare = scripted([["select", "codex"], ["text", "dev"], ["confirm", false]]);
   assert.equal(await onboard(ctxFor(both(), bare), base, adapters()), 0);

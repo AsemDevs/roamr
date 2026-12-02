@@ -138,7 +138,7 @@ test("doctor warns when an enrolled profile lacks the excludes or links its sett
 
 const SYNC_KEYS = { syncClaudeAiSkills: false, syncClaudeAiPlugins: false, disableClaudeAiConnectors: true };
 const recordPath = (w: World, name: string) => join(w.home, ".config/roamr/onboarding/claude", `${name}.json`);
-const QUESTION = (name: string) => `What should ${name} take from your main setup?`;
+const QUESTION = (name: string) => `What should ${name} take from your main setup?\nSelect nothing for a clean profile.`;
 const claudeOnly = () => [createClaudeAdapter(() => null)];
 const options = (extra: Partial<OnboardingOptions> = {}): OnboardingOptions =>
   ({ yes: false, dryRun: false, profiles: null, newProfile: "dev", share: null, aliases: true, completions: true, shortAlias: null, ...extra });
