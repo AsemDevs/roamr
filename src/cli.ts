@@ -117,7 +117,8 @@ Examples:
 Create or update a profile with its own login and conversations. It uses Claude Code,
 or Codex with --codex. With both installed and a name given, it picks Claude Code and
 the preview says so. Nothing is written until you confirm. Without a name, roamr init
-asks at a terminal.
+asks at a terminal. For a new Claude Code profile it also asks, at a terminal, what the
+profile takes from your main setup (skip it with --md/--no-md and --sync/--no-sync).
 
 Piped runs need --yes to apply. If sign-in still needs a terminal, rerun it in one.
 Undo the latest setup with roamr undo.
@@ -128,6 +129,11 @@ Options:
   --dry-run              print the plan and every file it touches; write nothing
   --verbose              also list Roamr's own files and the journal
   --with-desktop         include the macOS desktop app
+  --md                   load ~/.claude CLAUDE.md (or AGENTS.md) and rules/ for
+                         projects under your home folder (default: left out;
+                         --no-md restores)
+  --no-sync              turn off claude.ai skills, plugins and connectors in this
+                         profile (default: synced; --sync turns them back on)
   --from PROFILE         copy once from this profile
   --session UUID         with --from: the Claude conversation to copy
   --copy-setting model   with --from: the Codex model to copy
@@ -150,6 +156,7 @@ Claude enrollment (manage the profiles list, aliases and completions):
 Examples:
   roamr init work
   roamr init work --codex
+  roamr init work --no-sync
   roamr init work --from me --session 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
   roamr init                           choose at a terminal
   roamr init work --dry-run            preview, write nothing
@@ -304,6 +311,10 @@ async function main(argv: string[]): Promise<number> {
           claude: { type: "boolean" },
           codex: { type: "boolean" },
           "with-desktop": { type: "boolean" },
+          md: { type: "boolean" },
+          "no-md": { type: "boolean" },
+          sync: { type: "boolean" },
+          "no-sync": { type: "boolean" },
           from: { type: "string" },
           session: { type: "string" },
           "copy-setting": { type: "string" },
@@ -319,8 +330,13 @@ async function main(argv: string[]): Promise<number> {
         if (name !== undefined && values.new !== undefined && name !== values.new) throw new UsageError(`'${name}' and --new ${values.new} name different profiles; use one`);
         const picks = [values.agent, values.runtime, values.claude ? "claude" : undefined, values.codex ? "codex" : undefined].filter(pick => pick !== undefined);
         if (new Set(picks).size > 1) throw new UsageError("Choose one agent: --claude, --codex or --agent");
+        if (values.md && values["no-md"]) throw new UsageError("choose one: --md or --no-md");
+        if (values.sync && values["no-sync"]) throw new UsageError("choose one: --sync or --no-sync");
+        const md = values.md ? true : values["no-md"] ? false : undefined;
+        const sync = values.sync ? true : values["no-sync"] ? false : undefined;
         const ctx = makeCtx(values.json === true);
         return onboard(ctx, {
+          md, sync,
           runtime: picks[0], verbose: values.verbose === true, desktop: values["with-desktop"], source: values.from,
           session: values.session, setting: values["copy-setting"],
           yes: values.yes === true,

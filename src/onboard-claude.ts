@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, join, win32 } from "node:path";
 import { desktopName, desktopPlan, desktopVerification, installedDesktop, openDesktop, verifyDesktop } from "./desktop.js";
 import { prepareCarry, unsafeSessionPath } from "./carry.js";
-import { excludesChange } from "./claude-instructions.js";
+import { DEFAULT_INHERITANCE, profileSettingsChange } from "./claude-instructions.js";
 import { CREDENTIAL_VARS, STORAGE_OVERRIDE, SUPPORTED_SERIES, claudeSeries, checkSetupVersion, claudeVersion, findOnPath, profileEnv, runInteractive } from "./claude.js";
 import { NATIVE_PROVIDER_VARS, checkNativeEnvironment, inspectNativeAccount } from "./commands/switch.js";
 import { RoamrError, UsageError, type Ctx } from "./context.js";
@@ -160,7 +160,7 @@ export function createClaudeAdapter(probe = desktopInstallation, open = openDesk
       const found = versions.get(ctx);
       return sessionsReadable(found) ? undefined : sessionRefusal(name, found, false);
     },
-    async plan(ctx, name, item, desktop, enrolled, previousDesktop = false) {
+    async plan(ctx, name, item, desktop, enrolled, previousDesktop = false, inherit) {
       const installation = desktop ? probe(versions.get(ctx) ?? "") : null;
       if (desktop && !installation) throw new UsageError("Claude Desktop launcher is unavailable for this installation");
       const surface = installation ? desktopPlan(ctx, name, profileDir(ctx, name), installation, previousDesktop, "claude") : null;
@@ -168,7 +168,7 @@ export function createClaudeAdapter(probe = desktopInstallation, open = openDesk
       if (!isPrivateProfile(ctx, name)) throw new RoamrError(`cannot isolate '${name}': profile, credentials, settings or history use a shared link`);
       const native = requireNative(ctx);
       const details = ["Sign-in: native Claude Code login scoped to " + profileDir(ctx, name)];
-      const instructions = excludesChange(ctx, name);
+      const instructions = profileSettingsChange(ctx, name, inherit?.choice ?? DEFAULT_INHERITANCE, inherit?.removeSync ?? false);
       details.push(instructions.detail);
       if (surface && installation) details.push(desktopVerification(surface.data, installation));
       if (surface) details.push(`Desktop launcher: ${surface.bundle}. Separate app data: ${surface.data}. Sign in and verify the workspace in Claude Desktop.`);

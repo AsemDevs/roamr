@@ -2,7 +2,7 @@ import { errorMessage, RoamrError, WINDOWS_SUPPORTED } from "../context.js";
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AuthStatus } from "../claude.js";
-import { excludesProblem } from "../claude-instructions.js";
+import { inheritanceProblems } from "../claude-instructions.js";
 import { CREDENTIAL_VARS, SUPPORTED_SERIES, authStatus, claudeSeries, claudeVersion, findOnPath, isPersonalPlan, pathEntries, planLabel } from "../claude.js";
 import type { Ctx } from "../context.js";
 import type { Level } from "../output.js";
@@ -77,8 +77,7 @@ function profileChecks(ctx: Ctx, profile: string, auth: AuthStatus | Error): Che
       checks.push({ level: "fail", area, message: `broken link ${path}`, fix: `remove or repoint ${path}` });
     }
   }
-  const instructions = excludesProblem(ctx, profile);
-  if (instructions !== null) checks.push({ level: "warn", area, ...instructions });
+  for (const problem of inheritanceProblems(ctx, profile)) checks.push({ area, ...problem });
   const projects = join(dir, "projects");
   if (existsSync(projects) && statSync(projects).isDirectory()) {
     const odd = readdirSync(projects).filter((n) => !/^[A-Za-z0-9-]+$/.test(n));
@@ -187,7 +186,7 @@ export async function runDoctor(ctx: Ctx): Promise<Check[]> {
 export function printChecks(ctx: Ctx, checks: Check[]): void {
   for (const c of checks) {
     line(ctx, `  ${mark(ctx, c.level)} ${paint(ctx, "dim", c.area.padEnd(14))} ${c.message}`);
-    if (c.fix !== undefined && (c.level === "fail" || c.level === "warn")) line(ctx, `      ${paint(ctx, "dim", "fix:")} ${c.fix}`);
+    if (c.fix !== undefined && c.level !== "ok") line(ctx, `      ${paint(ctx, "dim", "fix:")} ${c.fix}`);
   }
 }
 

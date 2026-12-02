@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { applyChanges, nextRunDir, withSetupLock, type Change } from "../changes.js";
 import { assertSupportedPlatform, errorMessage, RoamrError, UsageError, type Ctx } from "../context.js";
 import { pathEntries } from "../claude.js";
+import { DEFAULT_INHERITANCE, inheritanceFields, SYNC_OFF, syncKeysSet, type Inheritance } from "../claude-instructions.js";
 import { claudeAdapter } from "../onboard-claude.js";
 import { codexAdapter } from "../onboard-codex.js";
 import { LoginExitError, type ReuseItem, type RuntimeAdapter } from "../onboard-types.js";
@@ -23,6 +24,10 @@ export interface OnboardingOptions extends InitOptions {
   setting?: string;
   session?: string;
   verbose?: boolean;
+  /** --md or --no-md; undefined when neither was given. */
+  md?: boolean;
+  /** --sync or --no-sync; undefined when neither was given. */
+  sync?: boolean;
 }
 
 function identity(path: string): string {
@@ -61,7 +66,7 @@ async function selectRuntime(ctx: Ctx, runtimes: readonly RuntimeAdapter[], requ
   return { runtime: choice.runtime, defaulted: false };
 }
 
-interface Enrollment {
+interface Enrollment extends Partial<Inheritance> {
   desktop: boolean;
   reuse: ReuseItem | null;
 }
@@ -79,13 +84,14 @@ function readEnrollment(path: string): { before: string | null; saved: Enrollmen
   }
   if (!data || typeof data !== "object" || !("desktop" in data) || typeof data.desktop !== "boolean" || !("reuse" in data)) throw new RoamrError(`invalid enrollment record at ${path}`);
   const item = data.reuse;
-  if (item === null) return { before, saved: { desktop: data.desktop, reuse: null } };
+  const inherit = inheritanceFields(data, path);
+  if (item === null) return { before, saved: { desktop: data.desktop, reuse: null, ...inherit } };
   if (!item || typeof item !== "object" || !("source" in item) || typeof item.source !== "string" ||
     !("value" in item) || typeof item.value !== "string" || !("flag" in item) || (item.flag !== "session" && item.flag !== "copy-setting") ||
     !("label" in item) || typeof item.label !== "string") throw new RoamrError(`invalid reuse selection at ${path}`);
   const cwd = "cwd" in item ? item.cwd : undefined;
   if (cwd !== undefined && (typeof cwd !== "string" || !isAbsolute(cwd))) throw new RoamrError(`invalid project directory in ${path}`);
-  return { before, saved: { desktop: data.desktop, reuse: { ...(cwd && { cwd }), source: item.source, value: item.value, flag: item.flag, label: item.label } } };
+  return { before, saved: { desktop: data.desktop, reuse: { ...(cwd && { cwd }), source: item.source, value: item.value, flag: item.flag, label: item.label }, ...inherit } };
 }
 
 export function enrolledAgentProfiles(ctx: Ctx): Array<{ agent: string; name: string; command: string; desktop: string | null }> {
@@ -164,15 +170,24 @@ async function chooseReuse(ctx: Ctx, runtime: RuntimeAdapter, name: string, opts
   return available.find(i => i.value === selected) ?? null;
 }
 
+const INHERIT_FLAGS = "--md, --no-md, --sync and --no-sync";
+
 export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: readonly RuntimeAdapter[] = installedAdapters): Promise<number> {
   const windows = ctx.platform === "win32";
   const legacy = opts.profiles !== null || opts.share !== null || !opts.aliases || !opts.completions || opts.shortAlias !== null;
+  const inheritFlags = opts.md !== undefined || opts.sync !== undefined;
+  if (inheritFlags) {
+    if (opts.runtime !== undefined && opts.runtime !== "claude") throw new UsageError(`${INHERIT_FLAGS} apply to Claude Code profiles`);
+    if (legacy) throw new UsageError(`${INHERIT_FLAGS} cannot be combined with Claude enrollment flags (--profiles, --share, --no-aliases, --no-completions, --short-alias)`);
+    if (opts.newProfile === null && !ctx.prompt) throw new UsageError(`${INHERIT_FLAGS} need a profile name, e.g. roamr init work --no-sync`);
+  }
   if (legacy) {
     if ((opts.runtime !== undefined && opts.runtime !== "claude") || opts.desktop || opts.setting !== undefined || opts.session !== undefined || opts.source !== undefined) throw new UsageError("Claude enrollment flags cannot be combined with another agent, desktop or a transfer");
     return init(ctx, opts);
   }
   if (windows && opts.session !== undefined) assertSupportedPlatform(ctx, "init --session");
   const { runtime, defaulted } = await selectRuntime(ctx, runtimes, opts.runtime, opts.newProfile !== null);
+  if (inheritFlags && runtime.id !== "claude") throw new UsageError(`${INHERIT_FLAGS} apply to Claude Code profiles`);
   if (windows && runtime.id === "claude" && opts.source !== undefined) assertSupportedPlatform(ctx, "init --from with Claude Code");
   const picker = opts.newProfile === null;
   const enrollable = picker && !opts.runtime && runtime.id === "claude" && !opts.desktop &&
@@ -188,12 +203,13 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
       .map(entry => entry.name.slice(prefix.length))
       .filter(candidate => !runtime.validateName(candidate) && !excluded.includes(candidate))
       .sort();
-    if (names.length || legacyEnrollment) {
+    const offerEnrollment = legacyEnrollment && !inheritFlags;
+    if (names.length || offerEnrollment) {
       const options = [
         { value: ":new", label: "Set up a new profile" },
         ...names.map(value => ({ value, label: `Update existing profile: ${value}` })),
       ];
-      if (legacyEnrollment) options.push({ value: ":enrollment", label: "Manage existing Claude enrollment" });
+      if (offerEnrollment) options.push({ value: ":enrollment", label: "Manage existing Claude enrollment" });
       const choice = await ctx.prompt.select("What would you like to set up?", options, ":new");
       if (choice === ":enrollment") return init(ctx, opts);
       if (choice !== ":new") name = choice;
@@ -214,6 +230,23 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
   if (!desktop && picker && desktopAvailable && ctx.prompt) {
     desktop = await ctx.prompt.select("Where will you use it?", [{ value: "cli", label: "CLI only" }, { value: "desktop", label: desktopReason ? "CLI + desktop (verify on this Mac)" : "CLI + macOS desktop" }], "cli") === "desktop";
   }
+  const claude = runtime.id === "claude";
+  let md = opts.md ?? saved?.md ?? DEFAULT_INHERITANCE.md;
+  let sync = opts.sync ?? saved?.sync ?? DEFAULT_INHERITANCE.sync;
+  let inheritAnswered = false;
+  const fresh = !saved && !lstatSync(runtime.home(ctx, name), { throwIfNoEntry: false });
+  if (claude && fresh && ctx.prompt && !opts.dryRun && !(opts.yes && !picker) && (opts.md === undefined || opts.sync === undefined)) {
+    const items = [
+      ...(opts.md === undefined ? [{ value: "md", label: "Main CLAUDE.md (or AGENTS.md) and rules/ (projects under your home folder)" }] : []),
+      ...(opts.sync === undefined ? [{ value: "sync", label: "claude.ai skills, plugins and connectors" }] : []),
+    ];
+    const hint = opts.md === undefined && opts.sync === undefined ? "\nSelect nothing to leave both out." : "";
+    const picked = await ctx.prompt.multiselect(`What should ${name} take from your main setup?${hint}`, items, opts.sync === undefined ? ["sync"] : []);
+    if (opts.md === undefined) md = picked.includes("md");
+    if (opts.sync === undefined) sync = picked.includes("sync");
+    inheritAnswered = md !== DEFAULT_INHERITANCE.md || sync !== DEFAULT_INHERITANCE.sync;
+  }
+  const inherit = claude ? { choice: { md, sync }, removeSync: sync && (opts.sync === true || saved?.sync === false) } : undefined;
   const reuse = await chooseReuse(ctx, runtime, name, opts, saved, picker);
   const alreadyCopied = !!saved?.reuse && !!reuse && saved.reuse.flag === "copy-setting" &&
     saved.reuse.source === reuse.source && saved.reuse.value === reuse.value && reuse.flag === "copy-setting";
@@ -240,24 +273,28 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
   if (alias) actions.push(`Use alias ${command} → ${home} (${collision})`);
   else if (!file || upgrade) changes.push({ kind: "file", path: launcher, before: previous, after: script, mode: 0o755 });
   else actions.push(`${saved ? "Use" : "Adopt"}      ${launcher}`);
-  const setup = await runtime.plan(ctx, name, alreadyCopied ? null : reuse, desktop, !!saved, saved?.desktop);
+  const setup = await runtime.plan(ctx, name, alreadyCopied ? null : reuse, desktop, !!saved, saved?.desktop, inherit);
   changes.push(...setup.changes);
-  const after = JSON.stringify({ desktop, reuse }, null, 2) + "\n";
-  const alreadyConfigured = alias && dir && !desktop && !reuse && !changes.length;
-  if (!alreadyConfigured && !isDeepStrictEqual(saved, { desktop, reuse })) changes.push({ kind: "file", path: record, before, after, mode: 0o600 });
+  const enrollment: Enrollment = { desktop, reuse, ...(claude && md && { md: true }), ...(claude && !sync && { sync: false }) };
+  const after = JSON.stringify(enrollment, null, 2) + "\n";
+  const sameChoice = (saved?.md ?? DEFAULT_INHERITANCE.md) === md && (saved?.sync ?? DEFAULT_INHERITANCE.sync) === sync;
+  const alreadyConfigured = alias && dir && !desktop && !reuse && !changes.length && sameChoice;
+  if (!alreadyConfigured && !isDeepStrictEqual(saved, enrollment)) changes.push({ kind: "file", path: record, before, after, mode: 0o600 });
   const tail: string[] = [];
   if (desktop) tail.push("--with-desktop");
+  if (claude && md) tail.push("--md");
+  if (claude && !sync) tail.push("--no-sync");
   if (reuse) tail.push("--from", reuse.source, "--" + reuse.flag, reuse.value);
   const quote = (args: string[]) => args.map(a => /^[a-zA-Z0-9_-]+$/.test(a) ? a : shQuote(a)).join(" ");
   const longForm = quote(["roamr", "init", "--new", name, "--agent", runtime.id, ...tail]);
   const replay = quote(["roamr", "init", name, ...(runtime.id !== "claude" ? ["--" + runtime.id] : []), ...tail]);
-  const filledByPrompt = picker || (desktop && !chosenDesktop && !saved?.desktop) || (!!reuse && opts.source === undefined && !saved?.reuse);
+  const filledByPrompt = picker || inheritAnswered || (desktop && !chosenDesktop && !saved?.desktop) || (!!reuse && opts.source === undefined && !saved?.reuse);
   const homeIdentity = identity(home);
   const launcherIdentity = identity(launcher);
   const runDir = changes.length ? nextRunDir(ctx) : null;
   const preview = {
     agent: runtime.id, profile: name, home, command, desktop, desktopAvailable, desktopReason: desktopReason || null, reuse, equivalent: longForm,
-    journal: runDir && join(runDir, "journal.json"), record, actions,
+    journal: runDir && join(runDir, "journal.json"), record, actions, ...(claude && { md, sync }),
     changes: changes.map(c => ({ action: (c.kind === "file" && c.before !== null) || (c.kind === "codex-settings" && !c.created) ? "Update" : saved && c.path === launcher ? "Repair" : "Create", path: c.path })),
     details: setup.details,
   };
@@ -280,6 +317,13 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
     const carry = reuse?.flag === "session" ? setup.details.find(d => d.startsWith(reuse.label)) : undefined;
     if (carry && reuse) row(`Carry    Copy${carry.slice(reuse.label.length)}`);
     row(`Desktop  ${desktop ? "included" + (desktopReason ? " (verify on this Mac)" : "") : desktopAvailable ? "not included (add --with-desktop)" : "not available here"}`);
+    if (claude) {
+      row(`Main md  ${md ? "loaded for projects under your home folder (--no-md leaves them out)" : "~/.claude CLAUDE.md (or AGENTS.md) and rules/ left out (add --md)"}`);
+      const unrecorded = sync && !inherit?.removeSync ? syncKeysSet(ctx, name) : [];
+      const state = unrecorded.length === Object.keys(SYNC_OFF).length ? "off in settings.json, not set by roamr"
+        : unrecorded.length > 0 ? `partly off in settings.json (${unrecorded.join(", ")}), not set by roamr` : "";
+      row(`Sync     claude.ai skills, plugins and connectors ${state ? `${state} (--sync turns them on, --no-sync records it)` : sync ? "synced (add --no-sync)" : "off (--sync turns them on)"}`);
+    }
     for (const action of actions) row(action);
     for (const change of preview.changes) {
       if (!state.has(change.path) && (!implied.has(change.path) || change.action !== "Create")) row(`${change.action.padEnd(8)} ${tilde(change.path)}`);
@@ -312,7 +356,7 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
         (file && readFileSync(launcher, "utf8") !== previous)) {
       throw new RoamrError("profile or launcher changed after preview; rerun setup");
     }
-    const confirmed = await runtime.plan(ctx, name, alreadyCopied ? null : reuse, desktop, !!saved, saved?.desktop);
+    const confirmed = await runtime.plan(ctx, name, alreadyCopied ? null : reuse, desktop, !!saved, saved?.desktop, inherit);
     if (!isDeepStrictEqual(confirmed.changes, setup.changes) || !isDeepStrictEqual(confirmed.details, setup.details)) {
       throw new RoamrError("profile setup changed after preview; rerun setup");
     }
