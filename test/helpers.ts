@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PassThrough } from "node:stream";
@@ -14,6 +14,21 @@ export const CLI = join(ROOT, "dist", "cli.js");
 const FIXTURES = join(ROOT, "test", "fixtures");
 /** Worlds live outside the system temp folder, which roamr treats as a place to ask about. */
 const WORLDS = join(ROOT, "build-test", "worlds");
+
+/** A folder holding only `node`, so a roamr installed beside the running Node never reaches a test's PATH. */
+function nodeOnlyBin(): string {
+  const dir = join(WORLDS, "node-bin");
+  mkdirSync(dir, { recursive: true });
+  const link = join(dir, "node");
+  if (!existsSync(link)) {
+    try {
+      symlinkSync(process.execPath, link);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+  }
+  return dir;
+}
 
 /** Written into every fake profile; must never show up anywhere else. */
 export const CANARY = "CANARY-7f3a9c-do-not-copy";
@@ -45,7 +60,7 @@ export function makeWorld(extraEnv: NodeJS.ProcessEnv = {}): World {
     ...w,
     env: {
       HOME: home,
-      PATH: `${join(FIXTURES, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`,
+      PATH: `${join(FIXTURES, "bin")}:${nodeOnlyBin()}:/usr/bin:/bin`,
       SHELL: "/bin/zsh",
       TZ: "America/New_York",
       FAKE_CLAUDE_CALLS: w.calls,
