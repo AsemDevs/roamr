@@ -27,3 +27,7 @@ jobs:
         run: command -v zsh || (sudo apt-get update && sudo apt-get install -y zsh)
       - run: npm ci
       - run: npm test
+      # The script is POSIX shell, so Windows is skipped.
+      - name: Install the packed tarball and check doctor
+        if: runner.os != 'Windows'
+        run: sh scripts/clean-home-install.sh
