@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `roamr doctor` no longer repeats its PATH warning after you add the suggested `~/.local/bin/roamr` link when a Node version manager's folder comes first on PATH. It now looks at every `roamr` on PATH, and the fix text says the link only helps shells where that Node version is not active.
+- `npm test` no longer fails on a machine where roamr is installed globally beside the Node that runs the tests.
+
 ## 0.2.3
 
 ### Added

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { describe, test } from "node:test";
+import { findAllOnPath } from "../src/claude.js";
 import { ID1, ID2, ROOT, addProfile, addSession, calls, makeWorld, run, writeList } from "./helpers.js";
 
 function world() {
@@ -92,7 +93,40 @@ describe("doctor", () => {
     writeFileSync(join(bin, "roamr"), "#!/bin/sh\n", { mode: 0o755 });
     const r = run(w, ["doctor"], { env: { PATH: `${bin}:${w.env.PATH}` } });
     assert.match(r.stdout, /WARN\s+path .*installed for one Node version/);
-    assert.match(r.stdout, /fix: ln -s .*~\/\.local\/bin\/roamr/);
+    assert.match(r.stdout, /fix: ln -s .*~\/\.local\/bin\/roamr \(helps shells where this Node version is not active/);
+  });
+
+  test("a test PATH exposes node without the rest of the Node bin folder", () => {
+    const w = world();
+    const dirs = w.env.PATH?.split(delimiter) ?? [];
+    assert.ok(!dirs.includes(dirname(process.execPath)), w.env.PATH);
+    assert.equal(findAllOnPath(w.env, "node").length, 1);
+    assert.equal(findAllOnPath({ PATH: dirs.filter((d) => d.endsWith("node-bin")).join(delimiter) }, "roamr").length, 0);
+  });
+
+  test("is ok when a lasting roamr follows the per-version one", () => {
+    const w = world();
+    const perVersion = join(w.home, ".nvm", "versions", "node", "v26.14.0", "bin");
+    const local = join(w.home, ".local", "bin");
+    mkdirSync(perVersion, { recursive: true });
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(perVersion, "roamr"), "#!/bin/sh\n", { mode: 0o755 });
+    symlinkSync(join(perVersion, "roamr"), join(local, "roamr"));
+    const r = run(w, ["doctor"], { env: { PATH: `${perVersion}:${local}:${w.env.PATH}` } });
+    assert.match(r.stdout, new RegExp(`OK\\s+path\\s+roamr at ${local.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/roamr`));
+    assert.doesNotMatch(r.stdout, /installed for one Node version/);
+  });
+
+  test("still warns when the extra roamr is a broken link", () => {
+    const w = world();
+    const perVersion = join(w.home, ".nvm", "versions", "node", "v26.14.0", "bin");
+    const local = join(w.home, ".local", "bin");
+    mkdirSync(perVersion, { recursive: true });
+    mkdirSync(local, { recursive: true });
+    writeFileSync(join(perVersion, "roamr"), "#!/bin/sh\n", { mode: 0o755 });
+    symlinkSync(join(w.home, "gone", "roamr"), join(local, "roamr"));
+    const r = run(w, ["doctor"], { env: { PATH: `${perVersion}:${local}:${w.env.PATH}` } });
+    assert.match(r.stdout, /WARN\s+path .*installed for one Node version/);
   });
 
   test("warns about a newer Claude Code version and odd project folders", () => {

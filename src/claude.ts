@@ -87,24 +87,30 @@ export function pathEntries(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = 
   return (envValue(env, "PATH", platform) ?? "").split(";").map(dir => dir.replace(/^"(.*)"$/, "$1"));
 }
 
-/** The first executable named `name` on PATH; on Windows, `name` plus each PATHEXT extension. */
-export function findOnPath(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform = process.platform): string | null {
+/** Every executable named `name` on PATH, in PATH order; on Windows, `name` plus each PATHEXT extension. */
+export function findAllOnPath(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform = process.platform): string[] {
   const names = platform === "win32"
     ? (envValue(env, "PATHEXT", platform) ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(ext => ext !== "").map(ext => name + ext.toLowerCase())
     : [name];
+  const found: string[] = [];
   for (const dir of pathEntries(env, platform)) {
     if (dir === "") continue;
     for (const file of names) {
       const candidate = join(dir, file);
       try {
         accessSync(candidate, constants.X_OK);
-        if (statSync(candidate).isFile()) return candidate;
+        if (statSync(candidate).isFile()) found.push(candidate);
       } catch {
         // Not in this PATH entry; try the next one.
       }
     }
   }
-  return null;
+  return found;
+}
+
+/** The first executable named `name` on PATH; on Windows, `name` plus each PATHEXT extension. */
+export function findOnPath(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platform = process.platform): string | null {
+  return findAllOnPath(env, name, platform)[0] ?? null;
 }
 
 export interface NativeCommand {

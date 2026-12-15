@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node
 import { dirname, join } from "node:path";
 import type { AuthStatus } from "../claude.js";
 import { inheritanceProblems } from "../claude-instructions.js";
-import { CREDENTIAL_VARS, SUPPORTED_SERIES, authStatus, claudeSeries, claudeVersion, findOnPath, isPersonalPlan, pathEntries, planLabel } from "../claude.js";
+import { CREDENTIAL_VARS, SUPPORTED_SERIES, authStatus, claudeSeries, claudeVersion, findAllOnPath, findOnPath, isPersonalPlan, pathEntries, planLabel } from "../claude.js";
 import type { Ctx } from "../context.js";
 import type { Level } from "../output.js";
 import { line, mark, paint, printJson } from "../output.js";
@@ -92,17 +92,18 @@ function profileChecks(ctx: Ctx, profile: string, auth: AuthStatus | Error): Che
 const PER_VERSION_BIN = /\/(fnm_multishells|node-versions|\.nvm\/versions\/node|\.asdf\/installs\/nodejs|\.local\/share\/mise\/installs\/node)\//;
 
 function pathCheck(ctx: Ctx): Check {
-  const roamr = findOnPath(ctx.env, "roamr");
-  if (roamr === null) return { level: "warn", area: "path", message: "roamr is not on PATH", fix: "npm install -g roamr" };
-  if (PER_VERSION_BIN.test(roamr)) {
-    return {
-      level: "warn",
-      area: "path",
-      message: `roamr at ${roamr} is installed for one Node version; shells on another version will not find it`,
-      fix: `ln -s ${realpathSync(roamr)} ~/.local/bin/roamr (or install it under your default Node)`,
-    };
-  }
-  return { level: "ok", area: "path", message: `roamr at ${roamr}` };
+  const matches = findAllOnPath(ctx.env, "roamr");
+  const first = matches[0];
+  if (first === undefined) return { level: "warn", area: "path", message: "roamr is not on PATH", fix: "npm install -g roamr" };
+  // A link that does not resolve is skipped by findAllOnPath, so it never counts here.
+  const lasting = matches.find((m) => !PER_VERSION_BIN.test(m));
+  if (lasting !== undefined) return { level: "ok", area: "path", message: `roamr at ${lasting}` };
+  return {
+    level: "warn",
+    area: "path",
+    message: `roamr at ${first} is installed for one Node version; shells on another version will not find it`,
+    fix: `ln -s ${realpathSync(first)} ~/.local/bin/roamr (helps shells where this Node version is not active; or install it under your default Node)`,
+  };
 }
 
 /** Read-only checks of everything roamr relies on. */
