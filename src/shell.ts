@@ -38,7 +38,7 @@ export function completionPath(ctx: Pick<Ctx, "home" | "env">, shell: Shell): st
     : join(roamrHome(ctx), "completions", `roamr.${shell}`);
 }
 
-function startupFiles(ctx: Pick<Ctx, "home" | "env">, shell: Shell): string[] {
+export function startupFiles(ctx: Pick<Ctx, "home" | "env">, shell: Shell): string[] {
   switch (shell) {
     case "zsh":
       return [".zshenv", ".zprofile", ".zshrc", ".zlogin"].map((f) => join(zdotdir(ctx), f));

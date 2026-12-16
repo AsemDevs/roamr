@@ -67,7 +67,7 @@ function mainHelp(ctx: Ctx): string {
 }
 
 const HELP: Record<string, string> = {
-  list: `roamr list [--json]
+  list: `roamr list [--scan] [--json]
 
 List the agent, profile, daily CLI command and desktop launcher from local
 Roamr enrollment. A dash means no configured launcher was found. This command
@@ -77,9 +77,16 @@ Folders named ~/.claude[-NAME] or ~/.codex[-NAME] that Roamr does not manage are
 listed below the table with the command that adopts each; --json lists them
 under "discovered".
 
+--scan also reports Claude Code and Codex profiles at custom paths: PATH files
+named claude* or codex* and alias lines in your shell's startup files that set
+CLAUDE_CONFIG_DIR or CODEX_HOME. It reads only those lines, runs nothing, and
+prints only the command, folder and file:line, never the line itself; --json
+lists them under "custom". roamr cannot manage these profiles yet.
+
 Examples:
   roamr list
   roamr list --json
+  roamr list --scan
 
 If a Claude account is enrolled as list, use roamr accounts list to show profiles.`,
   switch: `roamr <account> [session-id]
@@ -253,9 +260,9 @@ async function main(argv: string[]): Promise<number> {
 
   const explicitList = first === "accounts" && rest[0] === "list";
   if (explicitList || (first === "list" && !loadList(makeCtx(false))?.included.includes("list"))) {
-    const { values } = parse(explicitList ? rest.slice(1) : rest, { json: { type: "boolean" } });
+    const { values } = parse(explicitList ? rest.slice(1) : rest, { json: { type: "boolean" }, scan: { type: "boolean" } });
     if (values.help) return help("list");
-    return accountsList(makeCtx(values.json === true));
+    return accountsList(makeCtx(values.json === true), values.scan === true);
   }
 
   if (first === "__complete") {

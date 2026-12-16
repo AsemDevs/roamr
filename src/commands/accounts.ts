@@ -4,6 +4,7 @@ import { line, paint, printJson } from "../output.js";
 import { findProfileFolders, type SkippedEntry } from "../discovery.js";
 import { claudeAdapter } from "../onboard-claude.js";
 import { codexAdapter } from "../onboard-codex.js";
+import { scanCustomPaths, type CustomPath, type ScanSkipped } from "../custom-paths.js";
 import { ME, shortPath } from "../paths.js";
 import { loadList } from "../profiles.js";
 import { onboardingCommand } from "../shell.js";
@@ -63,8 +64,8 @@ export function includeCommand(included: readonly string[], name: string): strin
   return `roamr init --profiles ${[...included, name].join(",")}`;
 }
 
-/** Lists configured accounts without querying provider login state. */
-export function accountsList(ctx: Ctx): number {
+/** Lists configured accounts without querying provider login state; `scan` adds profiles set up at custom paths. */
+export function accountsList(ctx: Ctx, scan = false): number {
   const legacy = loadList(ctx);
   const accounts: Account[] = enrolledAgentProfiles(ctx)
     .map(p => ({ ...p, excluded: p.agent === "claude" && (legacy?.excluded.includes(p.name) ?? false) }));
@@ -78,14 +79,37 @@ export function accountsList(ctx: Ctx): number {
   }
   accounts.sort((a, b) => a.agent.localeCompare(b.agent) || a.name.localeCompare(b.name));
   const { discovered, skipped } = discoveredProfiles(ctx, legacy);
-  if (ctx.mode === "json") printJson(ctx, { accounts, discovered, skipped });
-  else {
+  const scanned = scan ? scanCustomPaths(ctx) : null;
+  if (ctx.mode === "json") {
+    printJson(ctx, scanned === null ? { accounts, discovered, skipped } : { accounts, discovered, skipped, custom: scanned.custom, customSkipped: scanned.skipped });
+  } else {
     if (!accounts.length) line(ctx, "No configured accounts. Run roamr init to add one.");
     else printAccounts(ctx, accounts, legacy);
     if (discovered.length) printDiscovered(ctx, discovered);
     for (const s of skipped) line(ctx, paint(ctx, "dim", `skipped ${shortPath(ctx, join(ctx.home, s.entry))}: ${s.reason}`));
+    if (scanned !== null) printCustom(ctx, scanned.custom, scanned.skipped);
   }
   return 0;
+}
+
+function printCustom(ctx: Ctx, custom: readonly CustomPath[], skipped: readonly ScanSkipped[]): void {
+  line(ctx, "");
+  line(ctx, paint(ctx, "bold", "Custom paths (--scan; reported only, roamr cannot manage these yet)"));
+  const note = (c: CustomPath): string => {
+    const status = c.status === "same-folder" ? `same folder as ${c.sameAs ?? "?"}` : c.status;
+    return c.reason === null ? status : `${status}: ${c.reason}`;
+  };
+  const source = (c: CustomPath): string => {
+    const at = c.source.lastIndexOf(":");
+    return shortPath(ctx, c.source.slice(0, at)) + c.source.slice(at);
+  };
+  const rows = custom.map(c => [c.agent, c.command ?? "—", c.folder === null ? "—" : shortPath(ctx, c.folder), source(c), note(c)]);
+  if (!rows.length) line(ctx, "None found.");
+  const widths = [0, 1, 2, 3].map(i => Math.max(...rows.map(row => row[i]?.length ?? 0)));
+  for (const row of rows) line(ctx, row.map((cell, i) => i < 4 ? cell.padEnd(widths[i] ?? 0) : cell).join("  ").trimEnd());
+  line(ctx, paint(ctx, "dim", "Read: PATH files named claude* or codex*, and alias lines in your shell's startup files."));
+  line(ctx, paint(ctx, "dim", "Not read: shell functions, conditionals, sourced files, per-directory tools."));
+  for (const s of skipped) line(ctx, paint(ctx, "dim", s.path === null ? `skipped: ${s.reason}` : `skipped ${shortPath(ctx, s.path)}: ${s.reason}`));
 }
 
 function printDiscovered(ctx: Ctx, discovered: readonly Discovered[]): void {
