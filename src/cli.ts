@@ -79,7 +79,7 @@ under "discovered".
 
 --scan also reports Claude Code and Codex profiles at custom paths: PATH files
 named claude* or codex* and alias lines in your shell's startup files that set
-CLAUDE_CONFIG_DIR or CODEX_HOME. It reads only those lines, runs nothing, and
+CLAUDE_CONFIG_DIR or CODEX_HOME. It uses only those lines, runs nothing, and
 prints only the command, folder and file:line, never the line itself; --json
 lists them under "custom". roamr cannot manage these profiles yet.
 
