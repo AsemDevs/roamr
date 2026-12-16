@@ -3,13 +3,20 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFil
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { discoverProfiles } from "../src/commands/init.js";
+import { onboard, type OnboardingOptions } from "../src/commands/onboard.js";
 import { findProfileFolders } from "../src/discovery.js";
-import { ROOT, addProfile, ctxFor, makeWorld, run, writeList } from "./helpers.js";
+import { createClaudeAdapter } from "../src/onboard-claude.js";
+import { ROOT, addProfile, ctxFor, makeWorld, run, scripted, writeList } from "./helpers.js";
 import type { World } from "./helpers.js";
+
+const initial: OnboardingOptions = {
+  yes: false, dryRun: false, profiles: null, newProfile: null, share: null,
+  aliases: true, completions: true, shortAlias: null,
+};
 
 interface Listing {
   accounts: unknown[];
-  discovered: Array<{ agent: string; name: string; folder: string; adopt: string | null; linkOf: string | null }>;
+  discovered: Array<{ agent: string; name: string; folder: string; adopt: string | null; link: boolean; excluded: boolean; linkOf: string | null }>;
 }
 
 function enroll(w: World, agent: string, name: string): void {
@@ -67,7 +74,7 @@ test("unmanaged ~/.claude is adopted through --profiles and ~/.codex is not adop
   assert.match(run(w, ["list"]).stdout, /codex\s+me\s+\S+\s+not adoptable yet$/m);
 });
 
-test("a profile managed by a record, the included list or the excluded list is not listed again", () => {
+test("a profile managed by a record or the included list is not listed again; an excluded one is listed once as excluded", () => {
   const w = makeWorld();
   for (const n of ["rec", "inc", "exc", "free"]) addProfile(w, n);
   addProfile(w, "me");
@@ -77,7 +84,7 @@ test("a profile managed by a record, the included list or the excluded list is n
   enroll(w, "codex", "crec");
   writeList(w, ["me", "inc", "!exc"]);
   const found = listing(w).discovered.map(d => `${d.agent}:${d.name}`);
-  assert.deepEqual(found, ["claude:free", "codex:cfree"]);
+  assert.deepEqual(found, ["claude:exc", "claude:free", "codex:cfree"]);
 });
 
 test("folders with names an agent cannot use are skipped by that agent's rule", () => {
@@ -113,7 +120,7 @@ test("accounts in the JSON listing are identical with and without discovered fol
   assert.match(text[1] ?? "", /^Found on disk/);
 });
 
-test("a symlinked profile folder is followed, and a link to another profile is not offered separately", () => {
+test("a symlinked profile folder is listed as a link with no command, and links to another profile name it", () => {
   const w = makeWorld();
   addProfile(w, "a");
   addProfile(w, "me");
@@ -123,26 +130,91 @@ test("a symlinked profile folder is followed, and a link to another profile is n
   symlinkSync(join(w.home, ".claude"), join(w.home, ".claude-c"));
   symlinkSync(elsewhere, join(w.home, ".claude-d"));
   symlinkSync(join(w.home, "missing"), join(w.home, ".claude-gone"));
-  const found = findProfileFolders(w.home, "claude", () => undefined).found.map(f => [f.name, f.linkOf]);
-  assert.deepEqual(found, [["me", null], ["a", null], ["b", "a"], ["c", "me"], ["d", null]]);
+  const found = findProfileFolders(w.home, "claude", () => undefined).found.map(f => [f.name, f.isLink, f.linkOf]);
+  assert.deepEqual(found, [["me", false, null], ["a", false, null], ["b", true, "a"], ["c", true, "me"], ["d", true, null]]);
   const d = listing(w).discovered;
-  assert.deepEqual(d.map(x => [x.name, x.adopt, x.linkOf]), [
-    ["a", "roamr init a", null], ["b", null, "a"], ["c", null, "me"], ["d", "roamr init d", null], ["me", "roamr init --profiles me", null]]);
-  assert.match(run(w, ["list"]).stdout, /claude\s+b\s+\S+\s+link to a; adopt a instead$/m);
+  assert.deepEqual(d.map(x => [x.name, x.adopt, x.link, x.linkOf]), [
+    ["a", "roamr init a", false, null], ["b", null, true, "a"], ["c", null, true, "me"], ["d", null, true, null], ["me", "roamr init --profiles me", false, null]]);
+  const text = run(w, ["list"]).stdout;
+  assert.match(text, /claude\s+b\s+\S+\s+link to a, not adoptable yet$/m);
+  assert.match(text, /claude\s+d\s+\S+\s+link, not adoptable yet$/m);
 });
 
-test("a link to a managed profile is shown as that link, not as a second adoptable profile", () => {
+test("a folder that resolves to a managed profile is never offered, whichever name is the link", () => {
   const w = makeWorld();
-  addProfile(w, "a");
   addProfile(w, "me");
-  enroll(w, "claude", "a");
   writeList(w, ["me"]);
-  symlinkSync(join(w.home, ".claude-a"), join(w.home, ".claude-b"));
-  codexDir(w, "k");
-  enroll(w, "codex", "k");
-  symlinkSync(join(w.home, ".codex-k"), join(w.home, ".codex-l"));
+  const store = join(w.home, "store", "work");
+  mkdirSync(store, { recursive: true });
+  symlinkSync(store, join(w.home, ".claude-work"));
+  symlinkSync(store, join(w.home, ".claude-a"));
+  enroll(w, "claude", "work");
+  assert.deepEqual(listing(w).discovered.map(x => [x.name, x.adopt, x.linkOf]), [["a", null, "work"]]);
+  assert.equal(listing(w).accounts.length, 2);
+
+  const v = makeWorld();
+  addProfile(v, "me");
+  writeList(v, ["me"]);
+  addProfile(v, "a");
+  symlinkSync(join(v.home, ".claude-a"), join(v.home, ".claude-work"));
+  enroll(v, "claude", "work");
+  assert.deepEqual(listing(v).discovered.map(x => [x.name, x.adopt, x.link, x.linkOf]), [["a", null, false, "work"]]);
+
+  const c = makeWorld();
+  codexDir(c, "k");
+  enroll(c, "codex", "k");
+  symlinkSync(join(c.home, ".codex-k"), join(c.home, ".codex-l"));
+  assert.deepEqual(listing(c).discovered.map(x => [x.agent, x.name, x.adopt, x.linkOf]), [["codex", "l", null, "k"]]);
+});
+
+test("a link loop or self-loop never crashes list, the picker or Codex sources", async () => {
+  const w = makeWorld();
+  addProfile(w, "ok");
+  symlinkSync(join(w.home, ".claude-q"), join(w.home, ".claude-p"));
+  symlinkSync(join(w.home, ".claude-p"), join(w.home, ".claude-q"));
+  symlinkSync(join(w.home, ".codex-z"), join(w.home, ".codex-z"));
+  symlinkSync(join(w.home, ".codex-y"), join(w.home, ".codex-x"));
+  symlinkSync(join(w.home, ".codex-x"), join(w.home, ".codex-y"));
+  codexDir(w, "good");
+  const text = run(w, ["list"]);
+  assert.equal(text.code, 0, text.stderr);
+  assert.match(text.stdout, /claude\s+ok\s+\S+\s+roamr init ok$/m);
+  assert.doesNotMatch(text.stdout, /\b[pqxyz]\b/);
+  const json = run(w, ["list", "--json"]);
+  assert.equal(json.code, 0, json.stderr);
+  assert.deepEqual((JSON.parse(json.stdout) as Listing).discovered.map(d => `${d.agent}:${d.name}`), ["claude:ok", "codex:good"]);
+  assert.deepEqual(findProfileFolders(w.home, "claude", () => undefined).skipped, [".claude-p", ".claude-q"]);
+  assert.deepEqual(discoverProfiles(ctxFor(w, null)), { names: ["ok"], skipped: [".claude-p", ".claude-q"] });
+  const { codexAdapter } = await import("../src/onboard-codex.js");
+  assert.deepEqual((await codexAdapter.reuse(ctxFor(w, null), "target")).map(s => s.source), ["good"]);
+  const prompt = scripted([["select", ":new"], ["text", "fresh"]]);
+  const ctx = ctxFor(w, prompt);
+  assert.equal(await onboard(ctx, { ...initial, newProfile: null, runtime: "claude", dryRun: true }, [createClaudeAdapter(() => null)]), 0, ctx.out());
+  assert.deepEqual(prompt.questions[0]?.values, [":new", "ok"]);
+});
+
+test("the init picker does not offer symlinked or duplicate folders", async () => {
+  const w = makeWorld();
+  addProfile(w, "real");
+  mkdirSync(join(w.home, "elsewhere"));
+  symlinkSync(join(w.home, "elsewhere"), join(w.home, ".claude-link"));
+  symlinkSync(join(w.home, ".claude-real"), join(w.home, ".claude-twin"));
+  const prompt = scripted([["select", ":new"], ["text", "fresh"]]);
+  const ctx = ctxFor(w, prompt);
+  assert.equal(await onboard(ctx, { ...initial, newProfile: null, runtime: "claude", dryRun: true }, [createClaudeAdapter(() => null)]), 0, ctx.out());
+  assert.deepEqual(prompt.questions[0]?.values, [":new", "real"]);
+});
+
+test("an excluded profile with no record is listed once, with its include command", () => {
+  const w = makeWorld();
+  addProfile(w, "me");
+  addProfile(w, "a");
+  addProfile(w, "b");
+  writeList(w, ["me", "!b"]);
   const d = listing(w).discovered;
-  assert.deepEqual(d.map(x => [x.agent, x.name, x.adopt, x.linkOf]), [["claude", "b", null, "a"], ["codex", "l", null, "k"]]);
+  assert.deepEqual(d.map(x => [x.name, x.adopt, x.excluded]), [["a", "roamr init a", false], ["b", "roamr init --profiles me,b", true]]);
+  assert.match(run(w, ["list"]).stdout, /claude\s+b\s+\S+\s+excluded; include it with: roamr init --profiles me,b$/m);
+  assert.equal(JSON.stringify(listing(w).accounts), JSON.stringify([{ agent: "claude", name: "me", command: "claude", desktop: null, excluded: false }]));
 });
 
 test("adopting a hand-made Codex profile keeps its folder and files in place", () => {
@@ -174,7 +246,7 @@ test("a hand-made Codex profile with a non-file credential store is refused and 
   assert.deepEqual(files(dir), before);
 });
 
-test("Codex model sources follow links to separate folders and skip links to another profile", async () => {
+test("Codex model sources skip symlinked folders", async () => {
   const w = makeWorld();
   const { codexAdapter } = await import("../src/onboard-codex.js");
   codexDir(w, "a");
@@ -184,5 +256,5 @@ test("Codex model sources follow links to separate folders and skip links to ano
   symlinkSync(real, join(w.home, ".codex-b"));
   symlinkSync(join(w.home, ".codex-a"), join(w.home, ".codex-c"));
   const sources = await codexAdapter.reuse(ctxFor(w, null), "target");
-  assert.deepEqual(sources.map(s => s.source), ["a", "b"]);
+  assert.deepEqual(sources.map(s => s.source), ["a"]);
 });

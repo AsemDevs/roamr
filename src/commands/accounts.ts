@@ -6,7 +6,7 @@ import { codexAdapter } from "../onboard-codex.js";
 import { ME, shortPath } from "../paths.js";
 import { loadList } from "../profiles.js";
 import { onboardingCommand } from "../shell.js";
-import { enrolledAgentProfiles } from "./onboard.js";
+import { enrolledAgentProfiles, managedProfileNames } from "./onboard.js";
 
 interface Account {
   agent: string;
@@ -22,24 +22,34 @@ interface Discovered {
   folder: string;
   /** The command that brings the profile under roamr, or null when there is none. */
   adopt: string | null;
-  /** The profile this folder is a link to, when it is not a profile of its own. */
+  /** The folder is a symlink, which roamr does not adopt. */
+  link: boolean;
+  /** Another profile name for the same folder that takes precedence. */
   linkOf: string | null;
+  /** Only on the excluded list, with no enrollment record. */
+  excluded: boolean;
 }
 
-/** Profile folders on disk that roamr does not manage; reads folder names only. */
-function discoveredProfiles(ctx: Ctx, managed: ReadonlyMap<string, ReadonlySet<string>>, included: readonly string[]): Discovered[] {
+/** Profile folders on disk that roamr does not fully manage; reads folder names only. */
+function discoveredProfiles(ctx: Ctx, legacy: ReturnType<typeof loadList>): Discovered[] {
   const out: Discovered[] = [];
+  const included = legacy?.included ?? [];
   for (const [agent, adapter] of [["claude", claudeAdapter], ["codex", codexAdapter]] as const) {
-    const known = managed.get(agent) ?? new Set<string>();
-    const { found } = findProfileFolders(ctx.home, agent, name => adapter.validateName(name));
-    for (const { name, dir, linkOf } of found) {
-      if (known.has(name)) continue;
+    const claude = agent === "claude";
+    const excludedNames = new Set(claude ? legacy?.excluded ?? [] : []);
+    const recorded = new Set(enrolledAgentProfiles(ctx).filter(p => p.agent === agent).map(p => p.name));
+    const shown = new Set([...recorded, ...(claude ? included : [])]);
+    const { found } = findProfileFolders(ctx.home, agent, name => adapter.validateName(name), managedProfileNames(ctx, agent));
+    for (const { name, dir, isLink, linkOf } of found) {
+      if (shown.has(name)) continue;
+      const excluded = excludedNames.has(name);
       let adopt: string | null = null;
-      if (linkOf === null) {
-        if (name !== ME) adopt = agent === "claude" ? `roamr init ${name}` : `roamr init ${name} --codex`;
-        else if (agent === "claude" && ctx.platform !== "win32") adopt = includeCommand(included, ME);
+      if (!isLink && linkOf === null) {
+        if (excluded) adopt = ctx.platform === "win32" ? null : includeCommand(included, name);
+        else if (name !== ME) adopt = claude ? `roamr init ${name}` : `roamr init ${name} --codex`;
+        else if (claude && ctx.platform !== "win32") adopt = includeCommand(included, ME);
       }
-      out.push({ agent, name, folder: dir, adopt, linkOf });
+      out.push({ agent, name, folder: dir, adopt, link: isLink, linkOf, excluded });
     }
   }
   return out.sort((a, b) => a.agent.localeCompare(b.agent) || a.name.localeCompare(b.name));
@@ -64,11 +74,7 @@ export function accountsList(ctx: Ctx): number {
     accounts.push({ agent: "claude", name, command, desktop: null, excluded: false });
   }
   accounts.sort((a, b) => a.agent.localeCompare(b.agent) || a.name.localeCompare(b.name));
-  const managed = new Map<string, Set<string>>([
-    ["claude", new Set([...accounts.filter(a => a.agent === "claude").map(a => a.name), ...(legacy?.excluded ?? [])])],
-    ["codex", new Set(accounts.filter(a => a.agent === "codex").map(a => a.name))],
-  ]);
-  const discovered = discoveredProfiles(ctx, managed, legacy?.included ?? []);
+  const discovered = discoveredProfiles(ctx, legacy);
   if (ctx.mode === "json") printJson(ctx, { accounts, discovered });
   else {
     if (!accounts.length) line(ctx, "No configured accounts. Run roamr init to add one.");
@@ -81,8 +87,13 @@ export function accountsList(ctx: Ctx): number {
 function printDiscovered(ctx: Ctx, discovered: readonly Discovered[]): void {
   line(ctx, "");
   line(ctx, paint(ctx, "bold", "Found on disk, not managed by roamr"));
-  const rows = discovered.map(d => [d.agent, d.name, shortPath(ctx, d.folder),
-    d.linkOf !== null ? `link to ${d.linkOf}; adopt ${d.linkOf} instead` : d.adopt ?? "not adoptable yet"]);
+  const note = (d: Discovered): string => {
+    if (d.linkOf !== null) return `${d.link ? "link to" : "same folder as"} ${d.linkOf}, not adoptable yet`;
+    if (d.link) return "link, not adoptable yet";
+    if (d.adopt === null) return "not adoptable yet";
+    return d.excluded ? `excluded; include it with: ${d.adopt}` : d.adopt;
+  };
+  const rows = discovered.map(d => [d.agent, d.name, shortPath(ctx, d.folder), note(d)]);
   const widths = [0, 1, 2].map(i => Math.max(...rows.map(row => row[i]?.length ?? 0)));
   for (const row of rows) line(ctx, row.map((cell, i) => i < 3 ? cell.padEnd(widths[i] ?? 0) : cell).join("  ").trimEnd());
 }

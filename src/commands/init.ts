@@ -299,7 +299,7 @@ export async function init(ctx: Ctx, opts: InitOptions): Promise<number> {
       const warning = c === undefined ? null : accountWarning(c);
       if (warning !== null) line(ctx, `  ${mark(ctx, "warn")} ${warning}`);
     }
-    for (const s of skipped) line(ctx, paint(ctx, "dim", `  skipped ~/${s}: not a usable profile name`));
+    for (const s of skipped) line(ctx, paint(ctx, "dim", `  skipped ~/${s}: not a usable profile name or folder`));
     line(ctx);
   }
 

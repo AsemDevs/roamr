@@ -58,8 +58,8 @@ function supportedModel(config: TomlTable): string | null {
 function readSources(ctx: Ctx, target: string): ReuseItem[] {
   const items: ReuseItem[] = [];
   const { found } = findProfileFolders(ctx.home, "codex", name => profileName.test(name) ? undefined : "unusable name");
-  for (const { name: source, linkOf } of found) {
-    if (source === target || linkOf !== null) continue;
+  for (const { name: source, isLink, linkOf } of found) {
+    if (source === target || isLink || linkOf !== null) continue;
     try {
       const model = supportedModel(readConfig(home(ctx, source)).config);
       if (model) items.push({ source, flag: "copy-setting", value: "model", label: `Use ${model}` });
