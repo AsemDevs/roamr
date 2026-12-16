@@ -1,7 +1,7 @@
 import { accessSync, constants, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { pathEntries } from "./claude.js";
-import { errorCode, type Ctx } from "./context.js";
+import { RoamrError, errorCode, errorMessage, type Ctx } from "./context.js";
 import { findProfileFolders } from "./discovery.js";
 import { detectShell, splitBlock, startupFiles } from "./shell.js";
 
@@ -24,34 +24,54 @@ export interface ScanSkipped {
   reason: string;
 }
 
+/** The filesystem calls that can fail mid-scan; tests replace them to raise errors a real disk rarely does. */
+export interface ScanFs {
+  realpath: typeof realpathSync;
+  access: typeof accessSync;
+}
+
+const REAL_FS: ScanFs = { realpath: realpathSync, access: accessSync };
+const SKIPPABLE = new Set(["ENOENT", "ELOOP", "EACCES", "EPERM", "ENOTDIR"]);
 const AGENT_OF: Record<string, Agent> = { CLAUDE_CONFIG_DIR: "claude", CODEX_HOME: "codex" };
 const MAX_WRAPPER = 64 * 1024;
+const MAX_STARTUP_FILE = 1024 * 1024;
 const SAFE_NAME = /^[A-Za-z0-9_.+-]{1,64}$/;
-const ASSIGNMENT = /(?:^|[\s;&|({])(?:export\s+)?(CLAUDE_CONFIG_DIR|CODEX_HOME)=/g;
-const RUNS = /(?:^|[\s;&|({])['"]?(?:[^\s'"=]*\/)?(claude|codex)['"]?(?=$|[\s;&|)])/g;
-const WORD_END = /[\s;&|)<>]/;
+const ASSIGNED = /(CLAUDE_CONFIG_DIR|CODEX_HOME)=/;
+const NAME_EQ = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** Whitespace other than a plain space, control and invisible format characters: a shell would not split on them. */
+const UNSAFE_CHAR = /(?! )[\s\p{Cc}\p{Cf}]/u;
+const OPENERS = new Set(["if", "while", "until", "for", "case", "select", "{"]);
+const CLOSERS = new Set(["fi", "done", "esac", "}"]);
+const LEADERS = new Set(["then", "do", "else", "elif", "!"]);
 const NOT_LITERAL = "not a literal path";
+const notDirect = (agent: Agent): string => `not passed directly to ${agent}`;
 const shadowNote = (agent: Agent): string => `also replaces the ${agent} roamr runs`;
 
 /** Profiles whose CLAUDE_CONFIG_DIR / CODEX_HOME is set by a PATH wrapper or a startup-file alias. Never runs either. */
-export function scanCustomPaths(ctx: Ctx): { custom: CustomPath[]; skipped: ScanSkipped[] } {
+export function scanCustomPaths(ctx: Ctx, fs: ScanFs = REAL_FS): { custom: CustomPath[]; skipped: ScanSkipped[] } {
   if (ctx.platform === "win32") return { custom: [], skipped: [{ path: null, reason: "not supported on Windows" }] };
-  const custom: CustomPath[] = [];
-  const skipped: ScanSkipped[] = [];
-  const known = knownFolders(ctx.home);
+  const scan: Scan = { ctx, fs, known: knownFolders(ctx.home), custom: [], skipped: [] };
   const shell = detectShell(ctx.env);
-  if (shell === null) skipped.push({ path: null, reason: "shell unknown; startup files not scanned" });
+  if (shell === null) scan.skipped.push({ path: null, reason: "shell unknown; startup files not scanned" });
   else {
     let files: string[] = [];
     try {
       files = startupFiles(ctx, shell);
     } catch (e) {
-      skipped.push({ path: null, reason: `startup files cannot be listed (${errorCode(e) ?? "unknown error"})` });
+      scan.skipped.push({ path: null, reason: `startup files cannot be listed (${errorCode(e) ?? "unknown error"})` });
     }
-    for (const file of files) scanStartupFile(ctx, file, known, custom, skipped);
+    for (const file of files) scanStartupFile(scan, file);
   }
-  scanPath(ctx, known, custom, skipped);
-  return { custom, skipped };
+  scanPath(scan);
+  return { custom: scan.custom, skipped: scan.skipped };
+}
+
+interface Scan {
+  ctx: Ctx;
+  fs: ScanFs;
+  known: Map<string, { agent: Agent; name: string }>;
+  custom: CustomPath[];
+  skipped: ScanSkipped[];
 }
 
 function knownFolders(home: string): Map<string, { agent: Agent; name: string }> {
@@ -69,10 +89,15 @@ function knownFolders(home: string): Map<string, { agent: Agent; name: string }>
   return known;
 }
 
-function readText(path: string, skipped: ScanSkipped[]): string | null {
+function readStartupFile(path: string, skipped: ScanSkipped[]): string | null {
   try {
-    if (!statSync(path).isFile()) {
+    const stat = statSync(path);
+    if (!stat.isFile()) {
       skipped.push({ path, reason: "not a regular file" });
+      return null;
+    }
+    if (stat.size > MAX_STARTUP_FILE) {
+      skipped.push({ path, reason: "your startup file is larger than 1 MiB; not read" });
       return null;
     }
     return readFileSync(path, "utf8");
@@ -91,33 +116,32 @@ function blockLines(text: string): { from: number; to: number } | null {
   return { from, to: from + block.replace(/\n$/, "").split("\n").length };
 }
 
-function scanStartupFile(ctx: Ctx, file: string, known: ReturnType<typeof knownFolders>, custom: CustomPath[], skipped: ScanSkipped[]): void {
-  const text = readText(file, skipped);
+function scanStartupFile(scan: Scan, file: string): void {
+  const text = readStartupFile(file, scan.skipped);
   if (text === null) return;
   const block = blockLines(text);
-  text.split("\n").forEach((line, index) => {
+  text.split("\n").forEach((raw, index) => {
     if (block !== null && index >= block.from && index < block.to) return;
-    if (!line.includes("CLAUDE_CONFIG_DIR") && !line.includes("CODEX_HOME")) return;
-    const alias = /^\s*alias\s+(?:-\S+\s+)*([^\s='"]+)(=|\s+)(.*)$/.exec(line);
+    const line = raw.replace(/\r$/, "");
+    if (!ASSIGNED.test(line)) return;
+    const alias = /^[ \t]*alias[ \t]+(?:-[^ \t]+[ \t]+)*([^ \t='"]+)(=|[ \t]+)(.*)$/s.exec(line);
     if (alias === null) return;
     const name = alias[1] ?? "";
-    const body = aliasBody(alias[3] ?? "");
-    const source = `${file}:${index + 1}`;
     const command = SAFE_NAME.test(name) ? name : null;
-    if (body === null) {
-      for (const agent of agentsIn(line)) custom.push(unresolved(agent, command, source, NOT_LITERAL));
+    const source = `${file}:${index + 1}`;
+    const body = aliasBody(alias[3] ?? "");
+    const parsed = body === null ? null : parseLine(body);
+    if (parsed === null) {
+      for (const agent of agentsIn(line)) scan.custom.push(unresolved(agent, command, source, NOT_LITERAL));
       return;
     }
-    const runs = runAgents(body);
-    for (const found of assignments(ctx, body)) {
-      if (runs.has(found.agent)) custom.push(classify(found, command, source, known, null));
-    }
+    for (const found of directAssignments(scan.ctx.home, parsed, 0, new Set())) push(scan, found, command, source, null);
   });
 }
 
 /** Agents whose variable is assigned somewhere on the line, not merely mentioned. */
 function agentsIn(line: string): Agent[] {
-  return [...new Set([...line.matchAll(/(?:^|[^\w$])(CLAUDE_CONFIG_DIR|CODEX_HOME)=/g)].map(m => AGENT_OF[m[1] ?? ""]).filter(a => a !== undefined))];
+  return [...new Set([...line.matchAll(/(CLAUDE_CONFIG_DIR|CODEX_HOME)=/g)].map(m => AGENT_OF[m[1] ?? ""]).filter(a => a !== undefined))];
 }
 
 /** The text an alias expands to, with its outer quotes removed; null unless one quoted word closes on this line. */
@@ -129,59 +153,172 @@ function aliasBody(rest: string): string | null {
   const body = rest.slice(1, end);
   const after = rest.slice(end + 1);
   if (quote === '"' && body.includes("\\")) return null;
-  return /^\s*(#.*)?$/.test(after) ? body : null;
+  return /^[ \t]*(#.*)?$/s.test(after) ? body : null;
 }
 
-function runAgents(text: string): Set<Agent> {
-  return new Set([...text.matchAll(RUNS)].map(m => m[1] as Agent));
+/** One line split into simple commands (raw words); null when a quote does not close on the line. */
+interface ParsedLine {
+  commands: string[][];
+  /** Joined by `;`, `&&`, `||`, `|`, `&` or parentheses. */
+  joined: boolean;
 }
 
-interface Assignment {
+/** Splits a line the way sh does for blanks, quotes, operators and a `#` comment; words keep their quotes. */
+function parseLine(line: string): ParsedLine | null {
+  const commands: string[][] = [[]];
+  let joined = false;
+  let skipNext = false;
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i] ?? "";
+    if (c === " " || c === "\t") {
+      i++;
+      continue;
+    }
+    if (c === "#") break;
+    const op = /^(?:&&|\|\||;;|\d*(?:>>|>&|<&|&>|[<>])|[;|&()])/.exec(line.slice(i))?.[0];
+    if (op !== undefined) {
+      i += op.length;
+      if (/[<>]/.test(op)) skipNext = true;
+      else {
+        joined = true;
+        commands.push([]);
+      }
+      continue;
+    }
+    const end = wordEnd(line, i);
+    if (end === -1) return null;
+    if (skipNext) skipNext = false;
+    else commands[commands.length - 1]?.push(line.slice(i, end));
+    i = end;
+  }
+  return { commands: commands.filter(words => words.length > 0), joined };
+}
+
+/** Index after the shell word starting at `i`, or -1 when a quote does not close. */
+function wordEnd(line: string, i: number): number {
+  let j = i;
+  while (j < line.length) {
+    const c = line[j];
+    if (c === " " || c === "\t" || (c !== undefined && /[;&|()<>]/.test(c))) break;
+    if (c === "\\") j += 2;
+    else if (c === "'") {
+      const close = line.indexOf("'", j + 1);
+      if (close === -1) return -1;
+      j = close + 1;
+    } else if (c === '"') {
+      let k = j + 1;
+      while (k < line.length && line[k] !== '"') k += line[k] === "\\" ? 2 : 1;
+      if (k >= line.length) return -1;
+      j = k + 1;
+    } else j++;
+  }
+  return Math.min(j, line.length);
+}
+
+/** A word with its quotes and backslashes removed; used for command names, never for values. */
+function unquote(word: string): string {
+  let out = "";
+  for (let j = 0; j < word.length; j++) {
+    const c = word[j];
+    if (c === "\\") out += word[++j] ?? "";
+    else if (c === "'") {
+      const close = word.indexOf("'", j + 1);
+      out += word.slice(j + 1, close);
+      j = close;
+    } else if (c === '"') {
+      let k = j + 1;
+      for (; k < word.length && word[k] !== '"'; k++) out += word[k] === "\\" ? word[++k] ?? "" : word[k];
+      j = k;
+    } else out += c;
+  }
+  return out;
+}
+
+/** The agent a simple command starts, skipping keywords, `exec`, `env` and leading assignments. */
+function commandAgent(words: readonly string[]): Agent | null {
+  let i = 0;
+  while (i < words.length && LEADERS.has(words[i] ?? "")) i++;
+  while (i < words.length && (words[i] === "exec" || words[i] === "env" || NAME_EQ.test(words[i] ?? ""))) i++;
+  const name = basename(unquote(words[i] ?? ""));
+  return name === "claude" || name === "codex" ? name : null;
+}
+
+/** How a line changes the nesting of if/while/for/case blocks and `{ }` groups. */
+function depthChange(parsed: ParsedLine): number {
+  let change = 0;
+  for (const words of parsed.commands) {
+    let i = 0;
+    while (i < words.length && LEADERS.has(words[i] ?? "")) i++;
+    const first = words[i];
+    if (first === undefined) continue;
+    if (OPENERS.has(first)) change++;
+    else if (CLOSERS.has(first)) change--;
+  }
+  return change;
+}
+
+interface Found {
   agent: Agent;
   folder: string | null;
   reason: string | null;
 }
 
-/** Each CLAUDE_CONFIG_DIR / CODEX_HOME assignment in `text`, resolved to an existing folder or a reason. */
-function assignments(ctx: Ctx, text: string): Assignment[] {
-  const out: Assignment[] = [];
-  for (const match of text.matchAll(ASSIGNMENT)) {
-    const agent = AGENT_OF[match[1] ?? ""];
-    if (agent === undefined) continue;
-    const path = literalPath(ctx.home, text.slice(match.index + match[0].length));
-    if (path === null) {
-      out.push({ agent, folder: null, reason: NOT_LITERAL });
-      continue;
-    }
-    try {
-      if (statSync(path).isDirectory()) out.push({ agent, folder: path, reason: null });
-      else out.push({ agent, folder: null, reason: "not a folder" });
-    } catch (e) {
-      const code = errorCode(e);
-      out.push({ agent, folder: null, reason: code === "ENOENT" || code === "ENOTDIR" ? "folder does not exist" : `folder cannot be read (${code ?? "unknown error"})` });
+/**
+ * Each CLAUDE_CONFIG_DIR / CODEX_HOME assignment on the line. Only `export VAR=…` alone on a line, or
+ * `VAR=… [exec] claude|codex` as one simple command, passes the value on; any other is unresolved.
+ */
+function directAssignments(home: string, parsed: ParsedLine, depth: number, runs: ReadonlySet<Agent>): Found[] {
+  const out: Found[] = [];
+  const nested = depth > 0 || parsed.joined || parsed.commands.length !== 1 || depthChange(parsed) !== 0;
+  for (const words of parsed.commands) {
+    const exported = words[0] === "export" && words.length > 1 && words.slice(1).every(w => NAME_EQ.test(w));
+    let i = 0;
+    if (words[i] === "exec") i++;
+    if (words[i] === "env") i++;
+    const first = i;
+    while (NAME_EQ.test(words[i] ?? "")) i++;
+    const last = i;
+    if (words[i] === "exec") i++;
+    const command = basename(unquote(words[i] ?? ""));
+    const runsAgent = last > first && (command === "claude" || command === "codex") ? command : null;
+    for (const [index, word] of words.entries()) {
+      const match = ASSIGNED.exec(word);
+      const wanted = AGENT_OF[match?.[1] ?? ""];
+      if (match === null || wanted === undefined) continue;
+      const inPosition = match.index === 0 && (exported ? index > 0 : index >= first && index < last);
+      if (nested || !inPosition || (!exported && runsAgent !== wanted)) out.push({ agent: wanted, folder: null, reason: notDirect(wanted) });
+      else if (exported && !runs.has(wanted)) out.push({ agent: wanted, folder: null, reason: `does not run ${wanted}` });
+      else out.push(resolve(home, wanted, word.slice(match[0].length)));
     }
   }
   return out;
 }
 
-/** The absolute path a value spells literally, or null for anything a shell would have to evaluate. */
-function literalPath(home: string, value: string): string | null {
-  let raw: string;
-  let expandTilde = false;
-  let expandHome = false;
-  const quote = value[0];
+function resolve(home: string, agent: Agent, value: string): Found {
+  const path = literalPath(home, value);
+  if (path === null) return { agent, folder: null, reason: NOT_LITERAL };
+  try {
+    if (statSync(path).isDirectory()) return { agent, folder: path, reason: null };
+    return { agent, folder: null, reason: "not a folder" };
+  } catch (e) {
+    const code = errorCode(e);
+    return { agent, folder: null, reason: code === "ENOENT" || code === "ENOTDIR" ? "folder does not exist" : `folder cannot be read (${code ?? "unknown error"})` };
+  }
+}
+
+/** The absolute path a whole word spells literally, or null for anything a shell would have to evaluate. */
+function literalPath(home: string, word: string): string | null {
+  if (word === "" || UNSAFE_CHAR.test(word)) return null;
+  let raw = word;
+  let expandTilde = true;
+  let expandHome = true;
+  const quote = word[0];
   if (quote === "'" || quote === '"') {
-    const end = value.indexOf(quote, 1);
-    if (end === -1) return null;
-    const after = value[end + 1];
-    if (after !== undefined && !WORD_END.test(after)) return null;
-    raw = value.slice(1, end);
+    if (word.length < 2 || word[word.length - 1] !== quote) return null;
+    raw = word.slice(1, -1);
+    expandTilde = false;
     expandHome = quote === '"';
-  } else {
-    const end = value.search(WORD_END);
-    raw = end === -1 ? value : value.slice(0, end);
-    expandTilde = true;
-    expandHome = true;
   }
   if (/[\\`'"]/.test(raw)) return null;
   if (expandTilde && raw.startsWith("~/")) raw = home + raw.slice(1);
@@ -196,18 +333,28 @@ function unresolved(agent: Agent, command: string | null, source: string, reason
   return { agent, command, folder: null, source, status: "unresolved", sameAs: null, reason };
 }
 
-function classify(found: Assignment, command: string | null, source: string, known: ReturnType<typeof knownFolders>, note: string | null): CustomPath {
-  if (found.folder === null) return unresolved(found.agent, command, source, [found.reason ?? NOT_LITERAL, note].filter(r => r !== null).join("; "));
-  const owner = known.get(realpathSync(found.folder));
-  if (owner !== undefined && owner.agent === found.agent) {
-    return { agent: found.agent, command, folder: found.folder, source, status: "same-folder", sameAs: owner.name, reason: note };
+function push(scan: Scan, found: Found, command: string | null, source: string, note: string | null): void {
+  if (found.folder === null) {
+    scan.custom.push(unresolved(found.agent, command, source, [found.reason ?? NOT_LITERAL, note].filter(r => r !== null).join("; ")));
+    return;
   }
-  return { agent: found.agent, command, folder: found.folder, source, status: "custom", sameAs: null, reason: note };
+  let real: string;
+  try {
+    real = scan.fs.realpath(found.folder);
+  } catch (e) {
+    const code = errorCode(e);
+    if (code === undefined || !SKIPPABLE.has(code)) throw new RoamrError(`cannot resolve ${found.folder}: ${errorMessage(e)}`);
+    scan.skipped.push({ path: source.slice(0, source.lastIndexOf(":")), reason: `folder cannot be read (${code})` });
+    return;
+  }
+  const owner = scan.known.get(real);
+  const same = owner !== undefined && owner.agent === found.agent;
+  scan.custom.push({ agent: found.agent, command, folder: found.folder, source, status: same ? "same-folder" : "custom", sameAs: same ? owner.name : null, reason: note });
 }
 
-function scanPath(ctx: Ctx, known: ReturnType<typeof knownFolders>, custom: CustomPath[], skipped: ScanSkipped[]): void {
+function scanPath(scan: Scan): void {
   const seen = new Set<string>();
-  for (const dir of pathEntries(ctx.env, ctx.platform)) {
+  for (const dir of pathEntries(scan.ctx.env, scan.ctx.platform)) {
     if (dir === "" || !isAbsolute(dir)) continue;
     let real: string;
     let names: string[];
@@ -218,47 +365,60 @@ function scanPath(ctx: Ctx, known: ReturnType<typeof knownFolders>, custom: Cust
       names = readdirSync(real);
     } catch (e) {
       const code = errorCode(e);
-      if (code !== "ENOENT" && code !== "ENOTDIR") skipped.push({ path: dir, reason: `cannot be read (${code ?? "unknown error"})` });
+      if (code !== "ENOENT" && code !== "ENOTDIR") scan.skipped.push({ path: dir, reason: `cannot be read (${code ?? "unknown error"})` });
       continue;
     }
     for (const name of names.sort()) {
       if ((!name.startsWith("claude") && !name.startsWith("codex")) || !SAFE_NAME.test(name)) continue;
-      scanWrapper(join(dir, name), name, known, ctx, custom, skipped);
+      scanWrapper(scan, join(dir, name), name);
     }
   }
 }
 
-function scanWrapper(file: string, name: string, known: ReturnType<typeof knownFolders>, ctx: Ctx, custom: CustomPath[], skipped: ScanSkipped[]): void {
-  let bytes: Buffer;
+function scanWrapper(scan: Scan, file: string, name: string): void {
   try {
     const stat = statSync(file);
     if (!stat.isFile() || stat.size > MAX_WRAPPER) return;
   } catch (e) {
     const code = errorCode(e);
-    if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") skipped.push({ path: file, reason: `cannot be read (${code ?? "unknown error"})` });
+    if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") scan.skipped.push({ path: file, reason: `cannot be read (${code ?? "unknown error"})` });
     return;
   }
   try {
-    accessSync(file, constants.X_OK);
+    scan.fs.access(file, constants.X_OK);
   } catch (e) {
-    if (errorCode(e) === "EACCES") return;
-    throw e;
+    const code = errorCode(e);
+    // EACCES here means not executable, so not a command this shell would run.
+    if (code === "EACCES") return;
+    if (code === undefined || !SKIPPABLE.has(code)) throw new RoamrError(`cannot check ${file}: ${errorMessage(e)}`);
+    scan.skipped.push({ path: file, reason: `cannot be read (${code})` });
+    return;
   }
+  let bytes: Buffer;
   try {
     bytes = readFileSync(file);
   } catch (e) {
-    skipped.push({ path: file, reason: `cannot be read (${errorCode(e) ?? "unknown error"})` });
+    scan.skipped.push({ path: file, reason: `cannot be read (${errorCode(e) ?? "unknown error"})` });
     return;
   }
   if (bytes.length > MAX_WRAPPER || bytes.includes(0)) return;
-  const lines = bytes.toString("utf8").split("\n").map(l => (/^\s*#/.test(l) ? "" : l));
-  const runs = runAgents(lines.join("\n"));
-  const base = basename(file);
-  lines.forEach((line, index) => {
-    for (const found of assignments(ctx, line)) {
-      if (!runs.has(found.agent)) continue;
-      const note = base === found.agent ? shadowNote(found.agent) : null;
-      custom.push(classify(found, name, `${file}:${index + 1}`, known, note));
+  const lines = bytes.toString("utf8").split("\n").map(line => line.replace(/\r$/, ""));
+  const parsed = lines.map(parseLine);
+  const runs = new Set<Agent>();
+  for (const line of parsed) for (const words of line?.commands ?? []) {
+    const agent = commandAgent(words);
+    if (agent !== null) runs.add(agent);
+  }
+  let depth = 0;
+  parsed.forEach((line, index) => {
+    const source = `${file}:${index + 1}`;
+    if (line === null) {
+      for (const agent of agentsIn(lines[index] ?? "")) scan.custom.push(unresolved(agent, name, source, NOT_LITERAL));
+      return;
     }
+    for (const found of directAssignments(scan.ctx.home, line, depth, runs)) {
+      push(scan, found, name, source, basename(file) === found.agent ? shadowNote(found.agent) : null);
+    }
+    depth = Math.max(0, depth + depthChange(line));
   });
 }

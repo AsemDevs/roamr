@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { scanCustomPaths, type CustomPath, type ScanSkipped } from "../src/custom-paths.js";
+import { scanCustomPaths, type CustomPath, type ScanFs, type ScanSkipped } from "../src/custom-paths.js";
 import { claudeAdapter } from "../src/onboard-claude.js";
 import { codexAdapter } from "../src/onboard-codex.js";
 import { withBlock } from "../src/shell.js";
@@ -103,7 +103,7 @@ test("values a shell would have to evaluate, or that name no folder, are unresol
     assert.ok(item, `line ${i + 1}`);
     assert.equal(item.status, "unresolved", `line ${i + 1}`);
     assert.equal(item.folder, null);
-    assert.ok(["not a literal path", "folder does not exist", "not a folder"].includes(item.reason ?? ""), `line ${i + 1}: ${item.reason}`);
+    assert.ok(["not a literal path", "folder does not exist", "not a folder", "not passed directly to claude"].includes(item.reason ?? ""), `line ${i + 1}: ${item.reason}`);
   });
   assert.equal(bySource(json, rc, 4)?.reason, "folder does not exist");
   assert.equal(bySource(json, rc, 5)?.reason, "not a folder");
@@ -270,4 +270,135 @@ test("on Windows the scan reports nothing and says it is not supported", () => {
   write(join(w.home, ".zshrc"), "alias z='CLAUDE_CONFIG_DIR=~ claude'\n");
   const ctx = { ...ctxFor(w, null), platform: "win32" as const };
   assert.deepEqual(scanCustomPaths(ctx), { custom: [], skipped: [{ path: null, reason: "not supported on Windows" }] });
+});
+
+test("whitespace a shell does not split on, and control or format characters, leave the value unresolved", () => {
+  const w = makeWorld();
+  withBin(w);
+  mkdirSync(join(w.home, "p"));
+  const chars = { nbsp: " ", vt: "\v", ff: "\f", bom: "﻿", ls: " ", zwsp: "​", esc: "\u001b" };
+  const lines = Object.entries(chars).flatMap(([name, c]) => [
+    `alias in_${name}='CLAUDE_CONFIG_DIR=~/p${c}${KEYS.unresolved} claude'`,
+    `alias after_${name}='CLAUDE_CONFIG_DIR=~/p${c} claude'`,
+    `alias quoted_${name}='CLAUDE_CONFIG_DIR="$HOME/p"${c} claude'`,
+    `alias before_${name}='${c}CLAUDE_CONFIG_DIR=~/p claude'`,
+  ]);
+  const rc = write(join(w.home, ".zshrc"), lines.join("\n") + "\n");
+  const wrapperFile = wrapper(w, "claude-nbsp", `#!/bin/sh\nCLAUDE_CONFIG_DIR=~/p ${KEYS.wrapperLine} exec claude "$@"\n`);
+  const { json } = scan(w);
+  lines.forEach((_, i) => {
+    const item = bySource(json, rc, i + 1);
+    assert.ok(item, `line ${i + 1} is reported`);
+    assert.equal(item.status, "unresolved", `line ${i + 1}: ${lines[i]}`);
+    assert.equal(item.folder, null);
+  });
+  assert.equal(bySource(json, wrapperFile, 2)?.status, "unresolved");
+  assert.equal(json.custom.length, lines.length + 1);
+});
+
+test("only an exported value or a prefix assignment that runs claude or codex counts", () => {
+  const w = makeWorld();
+  withBin(w);
+  mkdirSync(join(w.home, "p"));
+  const p = join(w.home, "p");
+  const cases: Array<[name: string, text: string, expected: Array<[line: number, status: string, reason: string | null]>]> = [
+    ["claude-comment", `#!/bin/sh\nexec claude "$@" # was: CLAUDE_CONFIG_DIR=~/p ${KEYS.wrapper}\n`, []],
+    ["claude-if", "#!/bin/sh\nif false; then CLAUDE_CONFIG_DIR=~/p; fi\nexec claude \"$@\"\n", [[2, "unresolved", "not passed directly to claude"]]],
+    ["claude-block", "#!/bin/sh\nif [ -d ~/p ]; then\n  export CLAUDE_CONFIG_DIR=~/p\nfi\nexec claude \"$@\"\n", [[3, "unresolved", "not passed directly to claude"]]],
+    ["claude-func", "#!/bin/sh\nrun() {\n  CLAUDE_CONFIG_DIR=~/p exec claude \"$@\"\n}\nrun\n", [[3, "unresolved", "not passed directly to claude"]]],
+    ["claude-semi", "#!/bin/sh\nCLAUDE_CONFIG_DIR=~/p; exec claude \"$@\"\n", [[2, "unresolved", "not passed directly to claude"]]],
+    ["claude-and", "#!/bin/sh\nCLAUDE_CONFIG_DIR=~/p && exec claude \"$@\"\n", [[2, "unresolved", "not passed directly to claude"]]],
+    ["claude-pipe", "#!/bin/sh\nCLAUDE_CONFIG_DIR=~/p | claude\n", [[2, "unresolved", "not passed directly to claude"]]],
+    ["claude-other", "#!/bin/sh\nCLAUDE_CONFIG_DIR=~/p exec codex\n", [[2, "unresolved", "not passed directly to claude"]]],
+    ["claude-norun", "#!/bin/sh\nexport CLAUDE_CONFIG_DIR=~/p\nexec node app.js\n", [[2, "unresolved", "does not run claude"]]],
+    ["claude-export", `#!/bin/sh\nexport OPENAI_API_KEY=${KEYS.wrapper} CLAUDE_CONFIG_DIR=~/p\nexec claude "$@" 2>&1\n`, [[2, "custom", null]]],
+    ["claude-prefix", `#!/bin/sh\nANTHROPIC_API_KEY=${KEYS.wrapperLine} CLAUDE_CONFIG_DIR=~/p exec claude "$@" >/dev/null 2>&1\n`, [[2, "custom", null]]],
+    ["claude-env", "#!/bin/sh\nexec env CLAUDE_CONFIG_DIR=~/p claude \"$@\"\n", [[2, "custom", null]]],
+  ];
+  const files = cases.map(([name, text]) => wrapper(w, name, text));
+  const rc = write(join(w.home, ".zshrc"), [
+    "alias a1='CLAUDE_CONFIG_DIR=~/p; claude'",
+    "alias a2='CLAUDE_CONFIG_DIR=~/p && claude'",
+    "alias a3='CLAUDE_CONFIG_DIR=~/p | claude'",
+    "alias a4='export CLAUDE_CONFIG_DIR=~/p'",
+    "alias a5='CLAUDE_CONFIG_DIR=~/p claude # CODEX_HOME=~/p'",
+    "",
+  ].join("\n"));
+  const { json } = scan(w);
+  cases.forEach(([name, , expected], i) => {
+    const rows = json.custom.filter(c => c.source.startsWith(files[i] + ":"));
+    assert.deepEqual(rows.map(r => [Number(r.source.slice(r.source.lastIndexOf(":") + 1)), r.status, r.reason]), expected, name);
+    for (const r of rows) assert.equal(r.folder, r.status === "custom" ? p : null, name);
+  });
+  const aliases = json.custom.filter(c => c.source.startsWith(rc + ":"));
+  assert.deepEqual(aliases.map(a => [a.command, a.status, a.reason]), [
+    ["a1", "unresolved", "not passed directly to claude"],
+    ["a2", "unresolved", "not passed directly to claude"],
+    ["a3", "unresolved", "not passed directly to claude"],
+    ["a4", "unresolved", "does not run claude"],
+    ["a5", "custom", null],
+  ]);
+});
+
+test("a folder or wrapper that disappears mid-scan is skipped by path and code; other errors name the path", () => {
+  const w = makeWorld();
+  withBin(w);
+  mkdirSync(join(w.home, "p"));
+  mkdirSync(join(w.home, "q"));
+  const rc = write(join(w.home, ".zshrc"), "alias p='CLAUDE_CONFIG_DIR=~/p claude'\nalias q='CLAUDE_CONFIG_DIR=~/q claude'\n");
+  const gone = wrapper(w, "claude-gone", "#!/bin/sh\nCLAUDE_CONFIG_DIR=~/q exec claude\n");
+  const boom = (code: string) => Object.assign(new Error(`${code} injected`), { code });
+  const ctx = ctxFor(w, null);
+  for (const code of ["ENOENT", "ELOOP", "EACCES", "EPERM", "ENOTDIR"]) {
+    const fs: ScanFs = {
+      realpath: ((path: string) => {
+        if (path === join(w.home, "p")) throw boom(code);
+        return realpathSync(path);
+      }) as unknown as typeof realpathSync,
+      access: ((path: string, mode?: number) => {
+        if (path === gone && code !== "EACCES") throw boom(code);
+        accessSync(path, mode);
+      }) as typeof accessSync,
+    };
+    const result = scanCustomPaths(ctx, fs);
+    assert.deepEqual(result.custom.map(c => c.command), code === "EACCES" ? ["q", "claude-gone"] : ["q"], code);
+    assert.deepEqual(result.skipped, [
+      { path: rc, reason: `folder cannot be read (${code})` },
+      ...(code === "EACCES" ? [] : [{ path: gone, reason: `cannot be read (${code})` }]),
+    ], code);
+  }
+  const eio: ScanFs = { realpath: realpathSync, access: (() => { throw boom("EIO"); }) as typeof accessSync };
+  assert.throws(() => scanCustomPaths(ctx, eio), (e: Error) => e.message.startsWith(`cannot check ${gone}: EIO injected`));
+  const realEio: ScanFs = { realpath: (() => { throw boom("EIO"); }) as unknown as typeof realpathSync, access: accessSync };
+  assert.throws(() => scanCustomPaths(ctx, realEio), (e: Error) => e.message === `cannot resolve ${join(w.home, "p")}: EIO injected`);
+});
+
+test("a startup file over 1 MiB is skipped as the user's own file, without reading it", () => {
+  const w = makeWorld();
+  mkdirSync(join(w.home, "p"));
+  const rc = write(join(w.home, ".zshrc"), `alias p='ANTHROPIC_API_KEY=${KEYS.aliasLine} CLAUDE_CONFIG_DIR=~/p claude'\n`);
+  truncateSync(rc, 1024 * 1024 + 1);
+  const big = scan(w);
+  assert.deepEqual(big.json.custom, []);
+  assert.deepEqual(big.json.customSkipped, [{ path: rc, reason: "your startup file is larger than 1 MiB; not read" }]);
+  assert.match(big.text, /skipped ~\/\.zshrc: your startup file is larger than 1 MiB; not read/);
+  truncateSync(rc, 1024 * 1024);
+  assert.equal(scan(w).json.custom[0]?.status, "custom");
+});
+
+test("roamr's own launchers under a HOME with an apostrophe are reported, not dropped", () => {
+  const base = makeWorld();
+  const home = join(base.home, "it's");
+  mkdirSync(join(home, "bin"), { recursive: true });
+  const w: World = { ...base, home, cwd: home, env: { ...base.env, HOME: home, PATH: `${join(home, ".local/bin")}:${join(home, "bin")}:${base.env.PATH}` } };
+  symlinkSync(join(ROOT, "test/fixtures/fake-codex.cjs"), join(home, "bin", "codex"));
+  addProfile(w, "x");
+  mkdirSync(join(home, ".codex-y"));
+  const ctx = ctxFor(w, null);
+  const claudeLauncher = write(join(home, ".local/bin/claude-x"), claudeAdapter.launcher(ctx, "x"), 0o755);
+  const codexLauncher = write(join(home, ".local/bin/codex-y"), codexAdapter.launcher(ctx, "y"), 0o755);
+  const { json } = scan(w);
+  const row = (file: string) => json.custom.find(c => c.source.startsWith(file + ":"));
+  assert.deepEqual([row(claudeLauncher)?.status, row(claudeLauncher)?.reason], ["unresolved", "not a literal path"]);
+  assert.deepEqual([row(codexLauncher)?.status, row(codexLauncher)?.reason, row(codexLauncher)?.agent], ["unresolved", "not a literal path", "codex"]);
 });
