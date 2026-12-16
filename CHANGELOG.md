@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `roamr list` shows profile folders it does not manage (`~/.claude`, `~/.claude-<name>`, `~/.codex`, `~/.codex-<name>`) with the command that adopts each, or "not adoptable yet" for `~/.codex`. `list --json` has them under a new `discovered` key; `accounts` is unchanged. A folder that links to another profile is shown as a link instead of a second profile.
+
+### Changed
+
+- The interactive `roamr init` picker and Codex model-source lookup now follow symlinks to profile folders, as `roamr init` already did, and skip a link that points at another profile's folder.
+
 ### Fixed
 
 - `roamr doctor` no longer repeats its PATH warning after you add the suggested `~/.local/bin/roamr` link when a Node version manager's folder comes first on PATH. It now looks at every `roamr` on PATH, and the fix text says the link only helps shells where that Node version is not active.
