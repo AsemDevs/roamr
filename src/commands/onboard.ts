@@ -5,6 +5,7 @@ import { applyChanges, nextRunDir, withSetupLock, type Change } from "../changes
 import { assertSupportedPlatform, errorMessage, RoamrError, UsageError, type Ctx } from "../context.js";
 import { pathEntries } from "../claude.js";
 import { DEFAULT_INHERITANCE, inheritanceFields, SYNC_OFF, syncKeysSet, type Inheritance } from "../claude-instructions.js";
+import { findProfileFolders } from "../discovery.js";
 import { claudeAdapter } from "../onboard-claude.js";
 import { codexAdapter } from "../onboard-codex.js";
 import { LoginExitError, type ReuseItem, type RuntimeAdapter } from "../onboard-types.js";
@@ -114,6 +115,13 @@ export function enrolledAgentProfiles(ctx: Ctx): Array<{ agent: string; name: st
   return profiles;
 }
 
+/** Names roamr already manages for an agent: enrollment records, plus for Claude the included and excluded lists. */
+export function managedProfileNames(ctx: Ctx, agent: string): Set<string> {
+  const names = new Set(enrolledAgentProfiles(ctx).filter(p => p.agent === agent).map(p => p.name));
+  if (agent === "claude") for (const name of [...(loadList(ctx)?.included ?? []), ...(loadList(ctx)?.excluded ?? [])]) names.add(name);
+  return names;
+}
+
 async function chooseReuse(ctx: Ctx, runtime: RuntimeAdapter, name: string, opts: OnboardingOptions, saved: Enrollment | null, picker: boolean): Promise<ReuseItem | null> {
   for (const [flag, value] of [["--from", opts.source], ["--session", opts.session], ["--copy-setting", opts.setting]]) {
     if (value === "") throw new UsageError(`${flag} requires a value`);
@@ -196,12 +204,10 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
   if (enrollable && !ctx.prompt) return init(ctx, opts);
   let name = opts.newProfile;
   if (picker && ctx.prompt) {
-    const prefix = "." + runtime.id + "-";
     const excluded = runtime.id === "claude" ? loadList(ctx)?.excluded ?? [] : [];
-    const names = readdirSync(ctx.home, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix))
-      .map(entry => entry.name.slice(prefix.length))
-      .filter(candidate => !runtime.validateName(candidate) && !excluded.includes(candidate))
+    const names = findProfileFolders(ctx.home, runtime.id === "claude" ? "claude" : "codex", n => runtime.validateName(n), managedProfileNames(ctx, runtime.id)).found
+      .filter(f => f.name !== "me" && !f.isLink && f.linkOf === null && !excluded.includes(f.name))
+      .map(f => f.name)
       .sort();
     const offerEnrollment = legacyEnrollment && !inheritFlags;
     if (names.length || offerEnrollment) {

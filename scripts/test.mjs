@@ -20,6 +20,7 @@ const WINDOWS_SKIP = {
   "onboard-codex.test.js": `${POSIX_WORLD}; checks sh launchers and symlinks`,
   "onboard-review.test.js": POSIX_WORLD,
   "onboard.test.js": `${POSIX_WORLD}; checks sh launchers`,
+  "profile-discovery.test.js": `${POSIX_WORLD}; links between folders need symlink rights`,
   "profile-routing.test.js": POSIX_WORLD,
   "read.test.js": `${POSIX_WORLD}; status is not supported on Windows`,
   "session-discovery.test.js": `${POSIX_WORLD}; session discovery is not supported on Windows`,

@@ -9,6 +9,7 @@ import { editCodexSettings, modelPattern, parseConfig, readCodexFile, type Codex
 import { findOnPath, nativeCommand, runInteractive } from "./claude.js";
 import { RoamrError, UsageError, type Ctx } from "./context.js";
 import type { Change } from "./changes.js";
+import { findProfileFolders } from "./discovery.js";
 import { desktopName, desktopPlan, qualifiedDesktop } from "./onboard-codex-desktop.js";
 import { LoginExitError, type RuntimeAdapter, type ReuseItem } from "./onboard-types.js";
 import { shQuote } from "./shell.js";
@@ -56,10 +57,9 @@ function supportedModel(config: TomlTable): string | null {
 
 function readSources(ctx: Ctx, target: string): ReuseItem[] {
   const items: ReuseItem[] = [];
-  for (const entry of readdirSync(ctx.home, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const source = entry.name === ".codex" ? "me" : entry.name.startsWith(".codex-") ? entry.name.slice(7) : "";
-    if (!profileName.test(source) || source === target || (source === "me" && entry.name !== ".codex")) continue;
+  const { found } = findProfileFolders(ctx.home, "codex", name => profileName.test(name) ? undefined : "unusable name");
+  for (const { name: source, isLink, linkOf } of found) {
+    if (source === target || isLink || linkOf !== null) continue;
     try {
       const model = supportedModel(readConfig(home(ctx, source)).config);
       if (model) items.push({ source, flag: "copy-setting", value: "model", label: `Use ${model}` });

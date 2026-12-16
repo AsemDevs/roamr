@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Change } from "../changes.js";
 import { applyChanges, describeChange, withSetupLock } from "../changes.js";
@@ -9,6 +9,7 @@ import { authStatus, checkSetupVersion, checkStorageEnvironment, claudeVersion, 
 import type { Ctx } from "../context.js";
 import { assertSupportedPlatform, errorMessage, RoamrError, UsageError } from "../context.js";
 import { line, mark, paint, printJson } from "../output.js";
+import { findProfileFolders } from "../discovery.js";
 import { ME, listPath, nameProblem, profileDir } from "../paths.js";
 import { loadList, serializeList } from "../profiles.js";
 import type { Choice } from "../prompt.js";
@@ -54,22 +55,8 @@ interface Candidate {
 
 /** ~/.claude and ~/.claude-NAME folders; entries with names roamr cannot use are reported, not fatal. */
 export function discoverProfiles(ctx: Ctx): { names: string[]; skipped: string[] } {
-  const names: string[] = [];
-  const skipped: string[] = [];
-  for (const entry of readdirSync(ctx.home).sort()) {
-    let name: string;
-    if (entry === ".claude") name = ME;
-    else if (entry.startsWith(".claude-")) name = entry.slice(".claude-".length);
-    else continue;
-    const path = join(ctx.home, entry);
-    if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) continue;
-    if (entry !== ".claude" && (nameProblem(name) !== undefined || name === ME)) {
-      skipped.push(entry);
-      continue;
-    }
-    names.push(name);
-  }
-  return { names, skipped };
+  const { found, skipped } = findProfileFolders(ctx.home, "claude", nameProblem);
+  return { names: found.map(f => f.name), skipped: skipped.map(s => s.entry) };
 }
 
 async function probe(ctx: Ctx, name: string): Promise<Candidate> {
@@ -312,7 +299,7 @@ export async function init(ctx: Ctx, opts: InitOptions): Promise<number> {
       const warning = c === undefined ? null : accountWarning(c);
       if (warning !== null) line(ctx, `  ${mark(ctx, "warn")} ${warning}`);
     }
-    for (const s of skipped) line(ctx, paint(ctx, "dim", `  skipped ~/${s}: not a usable profile name`));
+    for (const s of skipped) line(ctx, paint(ctx, "dim", `  skipped ~/${s}: not a usable profile name or folder`));
     line(ctx);
   }
 

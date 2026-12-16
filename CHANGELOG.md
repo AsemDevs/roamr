@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `roamr list` shows profile folders it does not manage (`~/.claude`, `~/.claude-<name>`, `~/.codex`, `~/.codex-<name>`) with the command that adopts each, or "not adoptable yet" for `~/.codex`, symlinked folders and second names for a folder another profile uses. Claude profiles on the excluded list appear with the command that includes them. `list --json` has them under a new `discovered` key; `accounts` is unchanged. Folders it skips (a link loop, an unreadable folder, an unusable name) are named in the text output and under `skipped` in the JSON.
+
 ### Fixed
 
+- `roamr init` no longer stops with an error when a `~/.claude-<name>` link points back at itself or loops; the folder is reported as skipped.
 - `roamr doctor` no longer repeats its PATH warning after you add the suggested `~/.local/bin/roamr` link when a Node version manager's folder comes first on PATH. It now looks at every `roamr` on PATH, and the fix text says the link only helps shells where that Node version is not active.
 - `npm test` no longer fails on a machine where roamr is installed globally beside the Node that runs the tests.
 

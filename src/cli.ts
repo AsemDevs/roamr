@@ -73,6 +73,10 @@ List the agent, profile, daily CLI command and desktop launcher from local
 Roamr enrollment. A dash means no configured launcher was found. This command
 does not check sign-in or start an agent.
 
+Folders named ~/.claude[-NAME] or ~/.codex[-NAME] that Roamr does not manage are
+listed below the table with the command that adopts each; --json lists them
+under "discovered".
+
 Examples:
   roamr list
   roamr list --json
