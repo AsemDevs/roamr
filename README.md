@@ -140,7 +140,9 @@ At a terminal, `roamr init` asks what a new Claude Code profile takes from your 
 
 **Profiles you already have.** `roamr list` also shows folders named `~/.claude`, `~/.claude-<name>`, `~/.codex` and `~/.codex-<name>` that roamr does not manage, each with the command that brings it under roamr: `roamr init <name>` for Claude Code, `roamr init <name> --codex` for Codex, and `roamr init --profiles …` for `~/.claude`. Adopting keeps the folder where it is. A Claude profile you left out of the profile list shows as excluded, with the command that adds it back. `--json` lists these folders under `discovered`, separate from `accounts`. The check reads folder names only: it does not look inside them or sign in. A folder that is a symlink, or a second name for a folder another profile already uses, is listed without a command, because roamr does not adopt links. Folders it cannot use, such as a link loop or a name roamr rejects, are reported as skipped, and `--json` lists them under `skipped`.
 
-Not every profile can be adopted. `~/.codex` has no adoption path yet. A Codex profile whose `config.toml` sets `cli_auth_credentials_store` to anything but `file` is refused, because roamr launches Codex with the file store. Profiles that live elsewhere, set with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in a shell alias or script, are not found; roamr only looks in your home folder.
+**Profiles at other paths.** `roamr list --scan` also looks for Claude Code and Codex profiles you set up yourself with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: executable files on your PATH named `claude*` or `codex*`, and `alias` lines in your current shell's startup files. Each is shown with its command, folder and `file:line`, as a custom path, as the same folder as a profile roamr already lists, or as unresolved when the value is not a plain path to an existing folder (for example a variable or a command). roamr reports these profiles but cannot manage them yet. The scan reads text only and runs nothing. It prints only those parsed fields, never the line itself, because startup files often hold API keys. It does not read shell functions, conditionals, sourced files or per-directory tools, and it does nothing on Windows. `--json` lists the results under `custom` and files it could not read under `customSkipped`.
+
+Not every profile can be adopted. `~/.codex` has no adoption path yet. A Codex profile whose `config.toml` sets `cli_auth_credentials_store` to anything but `file` is refused, because roamr launches Codex with the file store. Profiles that live elsewhere, set with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in a shell alias or script, cannot be adopted; `roamr list --scan` reports them.
 
 `roamr undo` takes back `--md` or `--no-sync` exactly only before the profile's first launch. After that, Claude Code has added its own keys to `settings.json`, so undo leaves that file as it is: rerun `roamr init <name> --no-md` or `--sync` instead. An older roamr run on a `--md` profile adds the exclusions back.
 
@@ -202,7 +204,7 @@ Not yet verified on Windows: Windows support is tested in CI on `windows-latest`
 - Node.js 22 or later.
 - Claude Code 2.1.x is the tested series. `init` and `doctor` warn on a newer version and continue; `init` refuses an older one. `switch` and `carry` read Claude Code's session files, so they stop on anything other than 2.1.x.
 - Codex 0.162.1 or later. Codex profiles cover setup, launch, `list` and `undo`; `switch`, `carry`, `status` and `doctor` are Claude Code only.
-- `roamr list` finds existing profiles only at `~/.claude[-<name>]` and `~/.codex[-<name>]`.
+- `roamr list` finds existing profiles only at `~/.claude[-<name>]` and `~/.codex[-<name>]`. `roamr list --scan` reports profiles at other paths but cannot manage them yet.
 - Desktop launchers are macOS only and need the desktop app installed.
 - Session detection on Linux is covered by tests but not yet checked on a real Linux machine.
 

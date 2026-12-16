@@ -13,6 +13,7 @@ const WINDOWS_SKIP = {
   "carry-boundaries.test.js": `${POSIX_WORLD}; carry is not supported on Windows`,
   "carry.test.js": `${POSIX_WORLD}; carry is not supported on Windows`,
   "claude-version.test.js": POSIX_WORLD,
+  "custom-path-scan.test.js": `${POSIX_WORLD}; the scan reports nothing on Windows`,
   "excluded-profiles.test.js": POSIX_WORLD,
   "init-short.test.js": `${POSIX_WORLD}; covers shell rc aliases`,
   "init.test.js": `${POSIX_WORLD}; Claude enrollment options are not supported on Windows`,
