@@ -5,6 +5,7 @@ import { applyChanges, nextRunDir, withSetupLock, type Change } from "../changes
 import { assertSupportedPlatform, errorMessage, RoamrError, UsageError, type Ctx } from "../context.js";
 import { pathEntries } from "../claude.js";
 import { DEFAULT_INHERITANCE, inheritanceFields, SYNC_OFF, syncKeysSet, type Inheritance } from "../claude-instructions.js";
+import { findProfileFolders } from "../discovery.js";
 import { claudeAdapter } from "../onboard-claude.js";
 import { codexAdapter } from "../onboard-codex.js";
 import { LoginExitError, type ReuseItem, type RuntimeAdapter } from "../onboard-types.js";
@@ -196,12 +197,10 @@ export async function onboard(ctx: Ctx, opts: OnboardingOptions, runtimes: reado
   if (enrollable && !ctx.prompt) return init(ctx, opts);
   let name = opts.newProfile;
   if (picker && ctx.prompt) {
-    const prefix = "." + runtime.id + "-";
     const excluded = runtime.id === "claude" ? loadList(ctx)?.excluded ?? [] : [];
-    const names = readdirSync(ctx.home, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && entry.name.startsWith(prefix))
-      .map(entry => entry.name.slice(prefix.length))
-      .filter(candidate => !runtime.validateName(candidate) && !excluded.includes(candidate))
+    const names = findProfileFolders(ctx.home, runtime.id === "claude" ? "claude" : "codex", n => runtime.validateName(n)).found
+      .filter(f => f.name !== "me" && f.linkOf === null && !excluded.includes(f.name))
+      .map(f => f.name)
       .sort();
     const offerEnrollment = legacyEnrollment && !inheritFlags;
     if (names.length || offerEnrollment) {
