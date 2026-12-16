@@ -56,7 +56,7 @@ interface Candidate {
 /** ~/.claude and ~/.claude-NAME folders; entries with names roamr cannot use are reported, not fatal. */
 export function discoverProfiles(ctx: Ctx): { names: string[]; skipped: string[] } {
   const { found, skipped } = findProfileFolders(ctx.home, "claude", nameProblem);
-  return { names: found.map(f => f.name), skipped };
+  return { names: found.map(f => f.name), skipped: skipped.map(s => s.entry) };
 }
 
 async function probe(ctx: Ctx, name: string): Promise<Candidate> {

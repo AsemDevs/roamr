@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, statSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { discoverProfiles } from "../src/commands/init.js";
@@ -17,6 +17,7 @@ const initial: OnboardingOptions = {
 interface Listing {
   accounts: unknown[];
   discovered: Array<{ agent: string; name: string; folder: string; adopt: string | null; link: boolean; excluded: boolean; linkOf: string | null }>;
+  skipped: Array<{ agent: string; entry: string; reason: string }>;
 }
 
 function enroll(w: World, agent: string, name: string): void {
@@ -179,11 +180,16 @@ test("a link loop or self-loop never crashes list, the picker or Codex sources",
   const text = run(w, ["list"]);
   assert.equal(text.code, 0, text.stderr);
   assert.match(text.stdout, /claude\s+ok\s+\S+\s+roamr init ok$/m);
-  assert.doesNotMatch(text.stdout, /\b[pqxyz]\b/);
+  assert.doesNotMatch(text.stdout, /^(claude|codex)\s+[pqxyz]\s/m);
   const json = run(w, ["list", "--json"]);
   assert.equal(json.code, 0, json.stderr);
   assert.deepEqual((JSON.parse(json.stdout) as Listing).discovered.map(d => `${d.agent}:${d.name}`), ["claude:ok", "codex:good"]);
-  assert.deepEqual(findProfileFolders(w.home, "claude", () => undefined).skipped, [".claude-p", ".claude-q"]);
+  assert.deepEqual(findProfileFolders(w.home, "claude", () => undefined).skipped.map(s => s.entry), [".claude-p", ".claude-q"]);
+  assert.match(text.stdout, /^skipped ~\/\.claude-p: cannot be read \(ELOOP\)$/m);
+  assert.match(text.stdout, /^skipped ~\/\.codex-z: cannot be read \(ELOOP\)$/m);
+  assert.deepEqual((JSON.parse(json.stdout) as Listing).skipped.map(s => [s.agent, s.entry, s.reason]), [
+    ["claude", ".claude-p", "cannot be read (ELOOP)"], ["claude", ".claude-q", "cannot be read (ELOOP)"],
+    ["codex", ".codex-x", "cannot be read (ELOOP)"], ["codex", ".codex-y", "cannot be read (ELOOP)"], ["codex", ".codex-z", "cannot be read (ELOOP)"]]);
   assert.deepEqual(discoverProfiles(ctxFor(w, null)), { names: ["ok"], skipped: [".claude-p", ".claude-q"] });
   const { codexAdapter } = await import("../src/onboard-codex.js");
   assert.deepEqual((await codexAdapter.reuse(ctxFor(w, null), "target")).map(s => s.source), ["good"]);
@@ -257,4 +263,15 @@ test("Codex model sources skip symlinked folders", async () => {
   symlinkSync(join(w.home, ".codex-a"), join(w.home, ".codex-c"));
   const sources = await codexAdapter.reuse(ctxFor(w, null), "target");
   assert.deepEqual(sources.map(s => s.source), ["a"]);
+});
+
+test("an unexpected filesystem error is rethrown with the path, not skipped", () => {
+  const w = makeWorld();
+  addProfile(w, "a");
+  const boom = (code: string) => () => { throw Object.assign(new Error(`${code} injected`), { code }); };
+  const real = { stat: statSync, lstat: lstatSync, realpath: realpathSync };
+  assert.throws(() => findProfileFolders(w.home, "claude", () => undefined, new Set(), { ...real, realpath: boom("EIO") as unknown as typeof realpathSync }),
+    /cannot read \S+\.claude-a: EIO injected/);
+  const skipped = findProfileFolders(w.home, "claude", () => undefined, new Set(), { ...real, realpath: boom("EACCES") as unknown as typeof realpathSync }).skipped;
+  assert.deepEqual(skipped, [{ entry: ".claude-a", reason: "cannot be read (EACCES)" }]);
 });

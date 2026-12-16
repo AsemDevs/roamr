@@ -4,7 +4,7 @@
 
 ### Added
 
-- `roamr list` shows profile folders it does not manage (`~/.claude`, `~/.claude-<name>`, `~/.codex`, `~/.codex-<name>`) with the command that adopts each, or "not adoptable yet" for `~/.codex`, symlinked folders and second names for a folder another profile uses. Claude profiles on the excluded list appear with the command that includes them. `list --json` has them under a new `discovered` key; `accounts` is unchanged.
+- `roamr list` shows profile folders it does not manage (`~/.claude`, `~/.claude-<name>`, `~/.codex`, `~/.codex-<name>`) with the command that adopts each, or "not adoptable yet" for `~/.codex`, symlinked folders and second names for a folder another profile uses. Claude profiles on the excluded list appear with the command that includes them. `list --json` has them under a new `discovered` key; `accounts` is unchanged. Folders it skips (a link loop, an unreadable folder, an unusable name) are named in the text output and under `skipped` in the JSON.
 
 ### Fixed
 

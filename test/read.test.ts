@@ -239,7 +239,7 @@ describe("accounts list", () => {
   });
   test("documents the read command, completes its verb and handles an empty installation", () => {
     const w = makeWorld();
-    assert.deepEqual(JSON.parse(run(w, ["accounts", "list", "--json"]).stdout), { accounts: [], discovered: [] });
+    assert.deepEqual(JSON.parse(run(w, ["accounts", "list", "--json"]).stdout), { accounts: [], discovered: [], skipped: [] });
     assert.match(run(w, ["accounts", "list"]).stdout, /roamr init/);
     const help = run(w, ["--help"]).stdout;
     assert.match(help, /Everyday:[\s\S]*  list +Show configured profiles and launchers[\s\S]*Sessions:[\s\S]*Setup & state:[\s\S]*Examples:/);

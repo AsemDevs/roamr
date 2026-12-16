@@ -1,6 +1,7 @@
+import { join } from "node:path";
 import type { Ctx } from "../context.js";
 import { line, paint, printJson } from "../output.js";
-import { findProfileFolders } from "../discovery.js";
+import { findProfileFolders, type SkippedEntry } from "../discovery.js";
 import { claudeAdapter } from "../onboard-claude.js";
 import { codexAdapter } from "../onboard-codex.js";
 import { ME, shortPath } from "../paths.js";
@@ -31,15 +32,17 @@ interface Discovered {
 }
 
 /** Profile folders on disk that roamr does not fully manage; reads folder names only. */
-function discoveredProfiles(ctx: Ctx, legacy: ReturnType<typeof loadList>): Discovered[] {
+function discoveredProfiles(ctx: Ctx, legacy: ReturnType<typeof loadList>): { discovered: Discovered[]; skipped: Array<SkippedEntry & { agent: string }> } {
   const out: Discovered[] = [];
+  const skippedAll: Array<SkippedEntry & { agent: string }> = [];
   const included = legacy?.included ?? [];
   for (const [agent, adapter] of [["claude", claudeAdapter], ["codex", codexAdapter]] as const) {
     const claude = agent === "claude";
     const excludedNames = new Set(claude ? legacy?.excluded ?? [] : []);
     const recorded = new Set(enrolledAgentProfiles(ctx).filter(p => p.agent === agent).map(p => p.name));
     const shown = new Set([...recorded, ...(claude ? included : [])]);
-    const { found } = findProfileFolders(ctx.home, agent, name => adapter.validateName(name), managedProfileNames(ctx, agent));
+    const { found, skipped } = findProfileFolders(ctx.home, agent, name => adapter.validateName(name), managedProfileNames(ctx, agent));
+    skippedAll.push(...skipped.map(s => ({ agent, ...s })));
     for (const { name, dir, isLink, linkOf } of found) {
       if (shown.has(name)) continue;
       const excluded = excludedNames.has(name);
@@ -52,7 +55,7 @@ function discoveredProfiles(ctx: Ctx, legacy: ReturnType<typeof loadList>): Disc
       out.push({ agent, name, folder: dir, adopt, link: isLink, linkOf, excluded });
     }
   }
-  return out.sort((a, b) => a.agent.localeCompare(b.agent) || a.name.localeCompare(b.name));
+  return { discovered: out.sort((a, b) => a.agent.localeCompare(b.agent) || a.name.localeCompare(b.name)), skipped: skippedAll };
 }
 
 /** The `roamr init --profiles` command that adds a profile to the current list. */
@@ -74,12 +77,13 @@ export function accountsList(ctx: Ctx): number {
     accounts.push({ agent: "claude", name, command, desktop: null, excluded: false });
   }
   accounts.sort((a, b) => a.agent.localeCompare(b.agent) || a.name.localeCompare(b.name));
-  const discovered = discoveredProfiles(ctx, legacy);
-  if (ctx.mode === "json") printJson(ctx, { accounts, discovered });
+  const { discovered, skipped } = discoveredProfiles(ctx, legacy);
+  if (ctx.mode === "json") printJson(ctx, { accounts, discovered, skipped });
   else {
     if (!accounts.length) line(ctx, "No configured accounts. Run roamr init to add one.");
     else printAccounts(ctx, accounts, legacy);
     if (discovered.length) printDiscovered(ctx, discovered);
+    for (const s of skipped) line(ctx, paint(ctx, "dim", `skipped ${shortPath(ctx, join(ctx.home, s.entry))}: ${s.reason}`));
   }
   return 0;
 }
