@@ -117,6 +117,7 @@ test("an alias whose quoting continues past its first closing quote is unresolve
     `alias b='CLAUDE_CONFIG_DIR=~/p claude`,
     `alias c="CLAUDE_CONFIG_DIR=~/p \\"${KEYS.unresolved}\\" claude"`,
     `alias d='CLAUDE_CONFIG_DIR=~/p claude' # comment`,
+    `alias e="echo \\"$CLAUDE_CONFIG_DIR\\""`,
     "",
   ].join("\n"));
   const { json } = scan(w);

@@ -71,6 +71,10 @@ function knownFolders(home: string): Map<string, { agent: Agent; name: string }>
 
 function readText(path: string, skipped: ScanSkipped[]): string | null {
   try {
+    if (!statSync(path).isFile()) {
+      skipped.push({ path, reason: "not a regular file" });
+      return null;
+    }
     return readFileSync(path, "utf8");
   } catch (e) {
     const code = errorCode(e);
@@ -111,8 +115,9 @@ function scanStartupFile(ctx: Ctx, file: string, known: ReturnType<typeof knownF
   });
 }
 
+/** Agents whose variable is assigned somewhere on the line, not merely mentioned. */
 function agentsIn(line: string): Agent[] {
-  return Object.entries(AGENT_OF).filter(([variable]) => line.includes(variable)).map(([, agent]) => agent);
+  return [...new Set([...line.matchAll(/(?:^|[^\w$])(CLAUDE_CONFIG_DIR|CODEX_HOME)=/g)].map(m => AGENT_OF[m[1] ?? ""]).filter(a => a !== undefined))];
 }
 
 /** The text an alias expands to, with its outer quotes removed; null unless one quoted word closes on this line. */
