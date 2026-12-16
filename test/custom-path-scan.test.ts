@@ -402,3 +402,85 @@ test("roamr's own launchers under a HOME with an apostrophe are reported, not dr
   assert.deepEqual([row(claudeLauncher)?.status, row(claudeLauncher)?.reason], ["unresolved", "not a literal path"]);
   assert.deepEqual([row(codexLauncher)?.status, row(codexLauncher)?.reason, row(codexLauncher)?.agent], ["unresolved", "not a literal path", "codex"]);
 });
+
+test("assignments inside shell function bodies are not passed directly, whatever the brace style", () => {
+  const w = makeWorld();
+  withBin(w);
+  mkdirSync(join(w.home, "p"));
+  const body = "  CLAUDE_CONFIG_DIR=~/p exec claude \"$@\"";
+  const headers: Array<[name: string, lines: string[]]> = [
+    ["claude-fn-same", ["function f {"]],
+    ["claude-fn-next", ["function f", "{"]],
+    ["claude-paren-same", ["f() {"]],
+    ["claude-paren-next", ["f()", "{"]],
+    ["claude-both-same", ["function g() {"]],
+    ["claude-both-next", ["function g()", "{"]],
+  ];
+  const files = headers.map(([name, header]) => [wrapper(w, name, ["#!/bin/sh", ...header, body, "}", "f \"$@\"", ""].join("\n")), header.length + 2] as const);
+  const { json } = scan(w);
+  for (const [file, line] of files) {
+    assert.deepEqual(json.custom.filter(c => c.source.startsWith(file + ":")).map(c => [c.source, c.status, c.reason]),
+      [[`${file}:${line}`, "unresolved", "not passed directly to claude"]], file);
+  }
+});
+
+test("here-document bodies are text: never assignments, never block ends", () => {
+  const w = makeWorld();
+  withBin(w);
+  mkdirSync(join(w.home, "p"));
+  const assign = "CLAUDE_CONFIG_DIR=~/p exec claude \"$@\"";
+  const cases: Array<[name: string, lines: string[], expected: Array<[line: number, status: string]>]> = [
+    ["claude-hd-plain", ["cat <<EOF", `export K=${KEYS.wrapper}`, assign, "EOF", "exec claude"], []],
+    ["claude-hd-dash", ["cat <<-EOF", `\t${assign}`, "\tEOF", "exec claude"], []],
+    ["claude-hd-single", ["cat <<'EOF'", assign, "EOF", "exec claude"], []],
+    ["claude-hd-double", ["cat << \"EOF\"", assign, "EOF", "exec claude"], []],
+    ["claude-hd-after", ["cat <<EOF", "x", "EOF", assign], [[5, "custom"]]],
+    ["claude-hd-fi", ["if [ -d ~/p ]; then", "  cat <<EOF", "fi", "EOF", `  ${assign}`, "fi"], [[6, "unresolved"]]],
+    ["claude-hd-open", ["cat <<EOF", assign, "fi", assign], []],
+    ["claude-hd-tab", ["cat <<EOF", "\tEOF", assign, "EOF", "exec claude"], []],
+  ];
+  const files = cases.map(([name, lines]) => wrapper(w, name, ["#!/bin/sh", ...lines, ""].join("\n")));
+  const { json } = scan(w);
+  cases.forEach(([name, , expected], i) => {
+    const rows = json.custom.filter(c => c.source.startsWith(files[i] + ":"));
+    assert.deepEqual(rows.map(r => [Number(r.source.slice(r.source.lastIndexOf(":") + 1)), r.status]), expected, name);
+  });
+});
+
+test("a variable assigned twice in one command is reported once, with the value the shell uses", () => {
+  const w = makeWorld();
+  withBin(w);
+  mkdirSync(join(w.home, "p"));
+  mkdirSync(join(w.home, "q"));
+  const prefix = wrapper(w, "claude-twice", "#!/bin/sh\nCLAUDE_CONFIG_DIR=~/p CLAUDE_CONFIG_DIR=~/q exec claude \"$@\"\n");
+  const exported = wrapper(w, "claude-twice-export", "#!/bin/sh\nexport CLAUDE_CONFIG_DIR=~/p CLAUDE_CONFIG_DIR=~/q\nexec claude\n");
+  const rc = write(join(w.home, ".zshrc"), "alias t='CLAUDE_CONFIG_DIR=~/q CLAUDE_CONFIG_DIR=~/p claude'\n");
+  const { json } = scan(w);
+  const rows = (file: string) => json.custom.filter(c => c.source.startsWith(file + ":")).map(c => c.folder);
+  assert.deepEqual(rows(prefix), [join(w.home, "q")]);
+  assert.deepEqual(rows(exported), [join(w.home, "q")]);
+  assert.deepEqual(rows(rc), [join(w.home, "p")]);
+});
+
+test("a known profile folder that cannot be resolved is skipped by path and code; other errors name the path", () => {
+  const w = makeWorld();
+  addProfile(w, "x");
+  mkdirSync(join(w.home, "p"));
+  write(join(w.home, ".zshrc"), "alias p='CLAUDE_CONFIG_DIR=~/p claude'\n");
+  const dir = join(w.home, ".claude-x");
+  const boom = (code: string) => Object.assign(new Error(`${code} injected`), { code });
+  const failing = (code: string): ScanFs => ({
+    realpath: ((path: string) => {
+      if (path === dir) throw boom(code);
+      return realpathSync(path);
+    }) as unknown as typeof realpathSync,
+    access: accessSync,
+  });
+  const ctx = ctxFor(w, null);
+  for (const code of ["ENOENT", "ELOOP", "EACCES", "EPERM", "ENOTDIR"]) {
+    const result = scanCustomPaths(ctx, failing(code));
+    assert.deepEqual(result.skipped, [{ path: dir, reason: `cannot be read (${code})` }], code);
+    assert.deepEqual(result.custom.map(c => c.command), ["p"], code);
+  }
+  assert.throws(() => scanCustomPaths(ctx, failing("EIO")), (e: Error) => e.message === `cannot resolve ${dir}: EIO injected`);
+});

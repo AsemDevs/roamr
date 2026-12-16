@@ -50,7 +50,8 @@ const shadowNote = (agent: Agent): string => `also replaces the ${agent} roamr r
 /** Profiles whose CLAUDE_CONFIG_DIR / CODEX_HOME is set by a PATH wrapper or a startup-file alias. Never runs either. */
 export function scanCustomPaths(ctx: Ctx, fs: ScanFs = REAL_FS): { custom: CustomPath[]; skipped: ScanSkipped[] } {
   if (ctx.platform === "win32") return { custom: [], skipped: [{ path: null, reason: "not supported on Windows" }] };
-  const scan: Scan = { ctx, fs, known: knownFolders(ctx.home), custom: [], skipped: [] };
+  const skipped: ScanSkipped[] = [];
+  const scan: Scan = { ctx, fs, known: knownFolders(ctx.home, fs, skipped), custom: [], skipped };
   const shell = detectShell(ctx.env);
   if (shell === null) scan.skipped.push({ path: null, reason: "shell unknown; startup files not scanned" });
   else {
@@ -74,15 +75,17 @@ interface Scan {
   skipped: ScanSkipped[];
 }
 
-function knownFolders(home: string): Map<string, { agent: Agent; name: string }> {
+function knownFolders(home: string, fs: ScanFs, skipped: ScanSkipped[]): Map<string, { agent: Agent; name: string }> {
   const known = new Map<string, { agent: Agent; name: string }>();
   for (const agent of ["claude", "codex"] as const) {
     for (const found of findProfileFolders(home, agent, () => undefined).found) {
       if (found.linkOf !== null) continue;
       try {
-        known.set(realpathSync(found.dir), { agent, name: found.name });
+        known.set(fs.realpath(found.dir), { agent, name: found.name });
       } catch (e) {
-        if (errorCode(e) !== "ENOENT") throw e;
+        const code = errorCode(e);
+        if (code === undefined || !SKIPPABLE.has(code)) throw new RoamrError(`cannot resolve ${found.dir}: ${errorMessage(e)}`);
+        skipped.push({ path: found.dir, reason: `cannot be read (${code})` });
       }
     }
   }
@@ -159,6 +162,8 @@ function aliasBody(rest: string): string | null {
 /** One line split into simple commands (raw words); null when a quote does not close on the line. */
 interface ParsedLine {
   commands: string[][];
+  /** Here-document terminators opened on this line, in order; `strip` for `<<-`. */
+  heredocs: Array<{ word: string; strip: boolean }>;
   /** Joined by `;`, `&&`, `||`, `|`, `&` or parentheses. */
   joined: boolean;
 }
@@ -166,8 +171,10 @@ interface ParsedLine {
 /** Splits a line the way sh does for blanks, quotes, operators and a `#` comment; words keep their quotes. */
 function parseLine(line: string): ParsedLine | null {
   const commands: string[][] = [[]];
+  const heredocs: ParsedLine["heredocs"] = [];
   let joined = false;
   let skipNext = false;
+  let heredoc: boolean | null = null;
   let i = 0;
   while (i < line.length) {
     const c = line[i] ?? "";
@@ -176,10 +183,11 @@ function parseLine(line: string): ParsedLine | null {
       continue;
     }
     if (c === "#") break;
-    const op = /^(?:&&|\|\||;;|\d*(?:>>|>&|<&|&>|[<>])|[;|&()])/.exec(line.slice(i))?.[0];
+    const op = /^(?:&&|\|\||;;|\d*(?:<<<|<<-?|>>|>&|<&|&>|[<>])|[;|&()])/.exec(line.slice(i))?.[0];
     if (op !== undefined) {
       i += op.length;
-      if (/[<>]/.test(op)) skipNext = true;
+      if (/<<-?$/.test(op) && !op.endsWith("<<<")) heredoc = op.endsWith("-");
+      else if (/[<>]/.test(op)) skipNext = true;
       else {
         joined = true;
         commands.push([]);
@@ -188,11 +196,14 @@ function parseLine(line: string): ParsedLine | null {
     }
     const end = wordEnd(line, i);
     if (end === -1) return null;
-    if (skipNext) skipNext = false;
+    if (heredoc !== null) {
+      heredocs.push({ word: unquote(line.slice(i, end)), strip: heredoc });
+      heredoc = null;
+    } else if (skipNext) skipNext = false;
     else commands[commands.length - 1]?.push(line.slice(i, end));
     i = end;
   }
-  return { commands: commands.filter(words => words.length > 0), joined };
+  return { commands: commands.filter(words => words.length > 0), heredocs, joined };
 }
 
 /** Index after the shell word starting at `i`, or -1 when a quote does not close. */
@@ -252,7 +263,7 @@ function depthChange(parsed: ParsedLine): number {
     while (i < words.length && LEADERS.has(words[i] ?? "")) i++;
     const first = words[i];
     if (first === undefined) continue;
-    if (OPENERS.has(first)) change++;
+    if (OPENERS.has(first) || (first === "function" && words[words.length - 1] === "{")) change++;
     else if (CLOSERS.has(first)) change--;
   }
   return change;
@@ -287,6 +298,8 @@ function directAssignments(home: string, parsed: ParsedLine, depth: number, runs
       const wanted = AGENT_OF[match?.[1] ?? ""];
       if (match === null || wanted === undefined) continue;
       const inPosition = match.index === 0 && (exported ? index > 0 : index >= first && index < last);
+      const prefix = match[0];
+      if (inPosition && words.some((later, j) => j > index && (exported || j < last) && later.startsWith(prefix))) continue;
       if (nested || !inPosition || (!exported && runsAgent !== wanted)) out.push({ agent: wanted, folder: null, reason: notDirect(wanted) });
       else if (exported && !runs.has(wanted)) out.push({ agent: wanted, folder: null, reason: `does not run ${wanted}` });
       else out.push(resolve(home, wanted, word.slice(match[0].length)));
@@ -403,15 +416,16 @@ function scanWrapper(scan: Scan, file: string, name: string): void {
   }
   if (bytes.length > MAX_WRAPPER || bytes.includes(0)) return;
   const lines = bytes.toString("utf8").split("\n").map(line => line.replace(/\r$/, ""));
-  const parsed = lines.map(parseLine);
+  const parsed = parseScript(lines);
   const runs = new Set<Agent>();
-  for (const line of parsed) for (const words of line?.commands ?? []) {
+  for (const line of parsed) for (const words of line === "heredoc" ? [] : line?.commands ?? []) {
     const agent = commandAgent(words);
     if (agent !== null) runs.add(agent);
   }
   let depth = 0;
   parsed.forEach((line, index) => {
     const source = `${file}:${index + 1}`;
+    if (line === "heredoc") return;
     if (line === null) {
       for (const agent of agentsIn(lines[index] ?? "")) scan.custom.push(unresolved(agent, name, source, NOT_LITERAL));
       return;
@@ -421,4 +435,22 @@ function scanWrapper(scan: Scan, file: string, name: string): void {
     }
     depth = Math.max(0, depth + depthChange(line));
   });
+}
+
+/** Each line parsed, with here-document bodies and their terminator lines marked "heredoc"; an unterminated one runs to the end. */
+function parseScript(lines: readonly string[]): Array<ParsedLine | null | "heredoc"> {
+  const out: Array<ParsedLine | null | "heredoc"> = [];
+  const pending: ParsedLine["heredocs"] = [];
+  for (const line of lines) {
+    const open = pending[0];
+    if (open !== undefined) {
+      if ((open.strip ? line.replace(/^\t+/, "") : line) === open.word) pending.shift();
+      out.push("heredoc");
+      continue;
+    }
+    const parsed = parseLine(line);
+    out.push(parsed);
+    if (parsed !== null) pending.push(...parsed.heredocs);
+  }
+  return out;
 }
